@@ -317,3 +317,31 @@ test("shows the Wi-Fi auto-switch in the config menu", async () => {
   await app.waitFor("Wi-Fi 自动切换", { timeout: 5000 });
 });
 
+// The dashboard's override page (a window of the panel's process here, so
+// its requests to the panel are answered in place): the DNS form writes
+// the override, Save & Apply checks it and reloads the core, and the
+// switch takes the override off and on (the fixture's group goes and
+// comes back in the panel).
+test("edits, saves and switches the override in the dashboard", async () => {
+  const app = await open(".", { platform: "macos", locale: "zh-Hans-CN", network: "live" });
+  await app.press("启动内核 >> nth=1");
+  await app.waitFor("MIHOMO v1.19.34", { timeout: 30000 });
+  await app.waitFor("Override Group", { timeout: 10000 });
+  await manage(app);
+  await app.press("覆写");
+  await app.waitFor("启用覆写");
+  await app.press("DNS");
+  await app.press("覆盖");
+  // The status line: the outcome, then its notes.
+  const says = (part, timeout = 20000) => app.waitUntil(() => app.texts().some((t) => t.includes(part)), { timeout });
+  await says("有未保存的修改", 5000);
+  await app.press("保存并应用");
+  await says("已保存并应用");
+  await app.waitFor("Override Group");
+  await app.press("启用覆写");
+  await app.waitUntil(() => !app.texts().includes("Override Group"), { timeout: 20000 });
+  await app.press("启用覆写");
+  await app.waitFor("Override Group", { timeout: 20000 });
+  await app.press("停止");
+  await stopped(app);
+}, 90000);

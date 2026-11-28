@@ -1,8 +1,8 @@
 //! The advanced window, after zashboard (leeechsh's fork): a narrow
 //! sidebar of pages with the live figures under it, and the pages —
-//! connections, usage, logs, rules. In the app bundle it is a process of
-//! its own (`AdvancedLaunch`), started by the panel's and ended as the
-//! window closes, so all it used goes back to the system; outside one
+//! connections, usage, logs, rules, the override. In the app bundle it is
+//! a process of its own (`AdvancedLaunch`), started by the panel's and
+//! ended as the window closes, so all it used goes back to the system; outside one
 //! (development, tests) it is a window of the panel's process. Only the
 //! current page is mounted, and the lists and streams behind a page live as
 //! long as it shows.
@@ -33,6 +33,7 @@ fn section_icon(section: ManagerSection) -> String {
         ManagerSection::Usage => icons::z_usage(),
         ManagerSection::Logs => icons::z_logs(),
         ManagerSection::Rules => icons::z_rules(),
+        ManagerSection::Overrides => icons::z_override(),
     }
 }
 
@@ -149,7 +150,7 @@ fn content(m: Model) -> impl IntoElement {
         let m = m.clone();
         move || m.manager_section.get() == section
     };
-    let (rules_m, conn_m, logs_m, usage_m) = (m.clone(), m.clone(), m.clone(), m.clone());
+    let (rules_m, conn_m, logs_m, usage_m, over_m) = (m.clone(), m.clone(), m.clone(), m.clone(), m.clone());
     view()
         .flex_1()
         .min_w(px(0.0))
@@ -157,6 +158,7 @@ fn content(m: Model) -> impl IntoElement {
         .child(when(shown(&m, ManagerSection::Usage), move || usage_page(usage_m.clone())))
         .child(when(shown(&m, ManagerSection::Logs), move || crate::ui_zlogs::logs_page(logs_m.clone())))
         .child(when(shown(&m, ManagerSection::Rules), move || crate::ui_zrules::rules_page(rules_m.clone())))
+        .child(when(shown(&m, ManagerSection::Overrides), move || crate::ui_zoverride::override_page(over_m.clone())))
 }
 
 // --- Usage --------------------------------------------------------------------------------

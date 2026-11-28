@@ -231,8 +231,11 @@ fn merge_into(base: &mut Mapping, over: Mapping, path: &[String]) -> Result<(), 
                 base.insert(name_key, value);
             }
             Op::Prepend | Op::Append => {
-                let Value::Sequence(items) = value else {
-                    return Err(format!("`{raw}` needs a list ({})", here()));
+                let items = match value {
+                    Value::Sequence(items) => items,
+                    // Nothing in it but comments.
+                    Value::Null => Vec::new(),
+                    _ => return Err(format!("`{raw}` needs a list ({})", here())),
                 };
                 let entry = base.entry(name_key).or_insert_with(|| Value::Sequence(Vec::new()));
                 let Value::Sequence(existing) = entry else {
@@ -457,6 +460,9 @@ rules:
     #[test]
     fn lists_need_lists() {
         assert!(build(PROFILE, Some("+rules: oops\n"), &input()).is_err());
+        // A list of comments only adds nothing.
+        let only_comments = build(PROFILE, Some("+rules:\n  # DOMAIN,x.com,DIRECT\n"), &input()).unwrap();
+        assert_eq!(only_comments.yaml, build(PROFILE, None, &input()).unwrap().yaml);
         assert!(build(PROFILE, Some("+mode: [x]\n"), &input()).is_ok(), "a panel key is dropped, not merged");
         assert!(build(PROFILE, Some("+sniffer: [x]\n"), &input()).is_err());
         assert!(build(PROFILE, Some("not: [valid"), &input()).is_err());

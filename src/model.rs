@@ -96,19 +96,23 @@ pub struct AdvancedLaunch {
     pub controller: String,
     pub secret: Option<String>,
     pub section: ManagerSection,
+    /// Its stdin and stdout are pipes to the panel's process (`ipc`).
+    pub pipe: bool,
 }
 
 impl AdvancedLaunch {
     const SECTION: &str = "MIHOBAR_ADVANCED";
     const CONTROLLER: &str = "MIHOBAR_ADVANCED_CONTROLLER";
     const SECRET: &str = "MIHOBAR_ADVANCED_SECRET";
+    const PIPE: &str = "MIHOBAR_ADVANCED_PIPE";
 
     /// This process is the advanced window's.
     pub fn from_env() -> Option<Self> {
         let section = ManagerSection::from_key(&std::env::var(Self::SECTION).ok()?)?;
         let controller = std::env::var(Self::CONTROLLER).ok().filter(|c| !c.is_empty())?;
         let secret = std::env::var(Self::SECRET).ok().filter(|s| !s.is_empty());
-        Some(Self { controller, secret, section })
+        let pipe = std::env::var_os(Self::PIPE).is_some_and(|v| v == "1");
+        Some(Self { controller, secret, section, pipe })
     }
 
     fn command(&self, exe: &std::path::Path) -> std::process::Command {
@@ -116,8 +120,9 @@ impl AdvancedLaunch {
         command
             .env(Self::SECTION, self.section.key())
             .env(Self::CONTROLLER, &self.controller)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
+            .env(Self::PIPE, if self.pipe { "1" } else { "0" })
+            .stdin(if self.pipe { std::process::Stdio::piped() } else { std::process::Stdio::null() })
+            .stdout(if self.pipe { std::process::Stdio::piped() } else { std::process::Stdio::null() })
             .stderr(std::process::Stdio::null());
         match &self.secret {
             Some(secret) => command.env(Self::SECRET, secret),
@@ -134,10 +139,11 @@ pub enum ManagerSection {
     Usage,
     Logs,
     Rules,
+    Overrides,
 }
 
 impl ManagerSection {
-    pub const ALL: [ManagerSection; 4] = [Self::Connections, Self::Usage, Self::Logs, Self::Rules];
+    pub const ALL: [ManagerSection; 5] = [Self::Connections, Self::Usage, Self::Logs, Self::Rules, Self::Overrides];
 
     pub fn key(self) -> &'static str {
         match self {
@@ -145,6 +151,7 @@ impl ManagerSection {
             Self::Connections => "connections",
             Self::Usage => "usage",
             Self::Logs => "logs",
+            Self::Overrides => "overrides",
         }
     }
 
@@ -158,6 +165,7 @@ impl ManagerSection {
             Self::Connections => "z.connections",
             Self::Usage => "z.usage",
             Self::Logs => "z.logs",
+            Self::Overrides => "z.override",
         }
     }
 }
@@ -307,8 +315,16 @@ struct Services {
     /// line's number.
     z_log_pending: RefCell<Vec<crate::conns::ZLog>>,
     z_log_seq: std::cell::Cell<u64>,
-    /// The advanced window's process, started from the panel's.
+    /// The advanced window's process, started from the panel's, and its
+    /// stdin, where replies to its requests go (`ipc`).
     advanced_child: RefCell<Option<std::process::Child>>,
+    advanced_stdin: RefCell<Option<std::process::ChildStdin>>,
+    /// The advanced window's process: its requests to the panel's waiting
+    /// for replies, and the next one's id (`ask_panel`).
+    panel_replies: RefCell<HashMap<u64, tokio::sync::oneshot::Sender<Result<serde_json::Value, String>>>>,
+    next_panel_request: std::cell::Cell<u64>,
+    /// The advanced window's process talks to the panel's over its pipes.
+    panel_pipe: std::cell::Cell<bool>,
 }
 
 #[derive(Clone)]
@@ -473,6 +489,10 @@ impl Model {
             manager_window: RefCell::new(None),
             advanced,
             advanced_child: RefCell::new(None),
+            advanced_stdin: RefCell::new(None),
+            panel_replies: RefCell::new(HashMap::new()),
+            next_panel_request: std::cell::Cell::new(1),
+            panel_pipe: std::cell::Cell::new(false),
             usage: RefCell::new(usage),
             connections_interval: std::cell::Cell::new(0),
             z_tracker: RefCell::new(Default::default()),
@@ -696,7 +716,7 @@ impl Model {
                         match section {
                             Some(ManagerSection::Rules) => m.refresh_providers_and_rules().await,
                             Some(ManagerSection::Connections) => m.refresh_connections().await,
-                            Some(ManagerSection::Logs | ManagerSection::Usage) | None => {}
+                            Some(ManagerSection::Logs | ManagerSection::Usage | ManagerSection::Overrides) | None => {}
                         }
                     });
                 });
@@ -818,12 +838,18 @@ impl Model {
             controller: target.controller,
             secret: target.secret,
             section: self.manager_section.get_untracked(),
+            pipe: true,
         };
         match launch.command(exe).spawn() {
-            Ok(started) => {
+            Ok(mut started) => {
+                let stdout = started.stdout.take();
+                *self.services.advanced_stdin.borrow_mut() = started.stdin.take();
                 *child = Some(started);
                 drop(child);
-                self.reap_advanced_process();
+                match stdout {
+                    Some(stdout) => self.serve_advanced_process(stdout),
+                    None => self.reap_advanced_process(),
+                }
             }
             Err(e) => {
                 *child = None;
@@ -833,9 +859,133 @@ impl Model {
         }
     }
 
+    /// Answers the advanced window's process (`ipc`), reading its stdout
+    /// on a thread of its own; as the pipe closes (the window closed, the
+    /// process ended), collects the process, which would stay a zombie
+    /// unwaited. Nothing polls.
+    fn serve_advanced_process(&self, stdout: std::process::ChildStdout) {
+        let (tx, mut rx) = unbounded_channel::<Option<String>>();
+        let spawned = std::thread::Builder::new().name("mihobar-dashboard-pipe".into()).spawn(move || {
+            use std::io::BufRead;
+            for line in std::io::BufReader::new(stdout).lines() {
+                let Ok(line) = line else { break };
+                if tx.send(Some(line)).is_err() {
+                    return;
+                }
+            }
+            let _ = tx.send(None);
+        });
+        if spawned.is_err() {
+            self.reap_advanced_process();
+            return;
+        }
+        let m = self.clone();
+        run_root(async move {
+            while let Some(Some(line)) = rx.recv().await {
+                let Some((id, op, value)) = crate::ipc::parse_request(&line) else { continue };
+                let result = m.answer_dashboard(&op, value).await;
+                let reply = crate::ipc::reply_line(id, &result);
+                if let Some(stdin) = m.services.advanced_stdin.borrow_mut().as_mut() {
+                    use std::io::Write;
+                    let _ = writeln!(stdin, "{reply}").and_then(|_| stdin.flush());
+                }
+            }
+            // The pipe closed: the process ended (or is ending).
+            m.services.advanced_stdin.borrow_mut().take();
+            if let Some(mut child) = m.services.advanced_child.borrow_mut().take() {
+                let _ = blocking(move || child.wait()).await;
+            }
+        });
+    }
+
+    /// What the advanced window's process asked for (`ipc`), done here,
+    /// where the core runs.
+    pub(crate) async fn answer_dashboard(&self, op: &str, value: serde_json::Value) -> Result<serde_json::Value, String> {
+        match op {
+            crate::ipc::APPLY_OVERRIDES => self.apply_overrides().await,
+            crate::ipc::SET_OVERRIDE_ENABLED => {
+                let on = value.as_bool().ok_or("set-override-enabled needs a bool")?;
+                self.settings.update(|s| s.override_enabled = on);
+                self.apply_overrides().await
+            }
+            other => Err(format!("unknown request {other}")),
+        }
+    }
+
+    /// Lays the saved override over the running core (a reload); stopped,
+    /// the next start reads it. `{"applied": …}`.
+    async fn apply_overrides(&self) -> Result<serde_json::Value, String> {
+        if !self.is_running_untracked() {
+            return Ok(serde_json::json!({ "applied": false }));
+        }
+        self.reload_config_checked().await?;
+        Ok(serde_json::json!({ "applied": true }))
+    }
+
+    /// The advanced window's process asks the panel's (`ipc`): over the
+    /// pipes in the app bundle, and done here when both are one process
+    /// (development, tests). Unanswered in 30 s, a failure.
+    pub async fn ask_panel(&self, op: &str, value: serde_json::Value) -> Result<serde_json::Value, String> {
+        if !(self.services.advanced && self.services.panel_pipe.get()) {
+            return self.answer_dashboard(op, value).await;
+        }
+        let id = self.services.next_panel_request.get();
+        self.services.next_panel_request.set(id + 1);
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        self.services.panel_replies.borrow_mut().insert(id, tx);
+        {
+            use std::io::Write;
+            let mut out = std::io::stdout().lock();
+            if writeln!(out, "{}", crate::ipc::request_line(id, op, &value)).and_then(|_| out.flush()).is_err() {
+                self.services.panel_replies.borrow_mut().remove(&id);
+                return Err(self.tr("z.override.panel_gone"));
+            }
+        }
+        let m = self.clone();
+        run_root(async move {
+            timer(Duration::from_secs(30)).await;
+            if let Some(tx) = m.services.panel_replies.borrow_mut().remove(&id) {
+                let _ = tx.send(Err(m.tr("z.override.panel_timeout")));
+            }
+        });
+        rx.await.unwrap_or_else(|_| Err(self.tr("z.override.panel_gone")))
+    }
+
+    /// The advanced window's process reads the panel's replies from its
+    /// stdin, on a thread of its own.
+    fn listen_to_panel(&self) {
+        self.services.panel_pipe.set(true);
+        let (tx, mut rx) = unbounded_channel::<String>();
+        let _ = std::thread::Builder::new().name("mihobar-panel-pipe".into()).spawn(move || {
+            use std::io::BufRead;
+            for line in std::io::stdin().lock().lines() {
+                let Ok(line) = line else { break };
+                if tx.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        let m = self.clone();
+        run_root(async move {
+            while let Some(line) = rx.recv().await {
+                if let Some((id, result)) = crate::ipc::parse_reply(&line) {
+                    if let Some(tx) = m.services.panel_replies.borrow_mut().remove(&id) {
+                        let _ = tx.send(result);
+                    }
+                }
+            }
+            // The panel's process is gone: nothing will answer.
+            m.services.panel_pipe.set(false);
+            let waiting: Vec<_> = m.services.panel_replies.borrow_mut().drain().map(|(_, tx)| tx).collect();
+            for tx in waiting {
+                let _ = tx.send(Err(m.tr("z.override.panel_gone")));
+            }
+        });
+    }
+
     /// Collects the advanced window's process once it ends (its window
     /// closed), checking every 2 s: unwaited, it stays a zombie until the
-    /// window opens again.
+    /// window opens again. Only for a process started without pipes.
     fn reap_advanced_process(&self) {
         let m = self.clone();
         run_root(async move {
@@ -865,6 +1015,9 @@ impl Model {
     /// The advanced window's process: shows `launch.section`, live once
     /// the panel's core answers.
     fn start_advanced(&self, launch: AdvancedLaunch) {
+        if launch.pipe {
+            self.listen_to_panel();
+        }
         self.target.set(ApiTarget { controller: launch.controller, secret: launch.secret });
         self.manager_section.set(launch.section);
         self.manager_open.set(true);
@@ -1217,6 +1370,52 @@ impl Model {
         self.services.wd.root().join("runtime")
     }
 
+    /// The user's override, laid over every profile (`runtime`).
+    pub fn override_file(&self) -> PathBuf {
+        self.services.wd.root().join("override.yaml")
+    }
+
+    /// The advanced window's process reads the panel's settings again (the
+    /// panel's process writes them; this one never does).
+    pub(crate) fn reread_settings(&self) {
+        if self.services.advanced {
+            self.settings.set(Settings::load(&self.services.settings_path));
+        }
+    }
+
+    /// Checks an override draft `text` as it would run: over the selected
+    /// profile (or an empty one) with the panel's settings, `mihomo -t`
+    /// included; `print`: with the result's YAML. Nothing is saved.
+    pub(crate) async fn check_override_draft(&self, text: String, print: bool) -> Result<crate::runtime::Built, String> {
+        let binary = crate::runtime::binary().ok_or_else(|| self.tr("z.override.no_runtime"))?;
+        let dir = self.runtime_dir();
+        let profile = self.selected_config_path();
+        let core = self.services.core.clone();
+        let home = self.services.wd.root().to_path_buf();
+        let input = self.runtime_input();
+        blocking(move || -> Result<crate::runtime::Built, String> {
+            std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+            let draft = dir.join("override-draft.yaml");
+            std::fs::write(&draft, text).map_err(|e| e.to_string())?;
+            let profile = match profile {
+                Some(p) => p,
+                None => {
+                    let empty = dir.join("empty-profile.yaml");
+                    std::fs::write(&empty, "proxies: []\n").map_err(|e| e.to_string())?;
+                    empty
+                }
+            };
+            let result = core
+                .resolve_binary()
+                .map_err(|e| e.to_string())
+                .and_then(|core| crate::runtime::build(&binary, &home, &profile, &core, &crate::runtime::Options { check_only: true, override_file: Some(draft.clone()), print }, &input));
+            let _ = std::fs::remove_file(&draft);
+            result
+        })
+        .await
+        .map_err(|e| e.to_string())?
+    }
+
     pub fn reload_configs(&self) {
         let files: Vec<String> = config::scan_config_files(&self.config_dir())
             .iter()
@@ -1325,7 +1524,8 @@ impl Model {
         let (profile_path, input) = (profile.to_path_buf(), self.runtime_input());
         let built = blocking(move || -> Result<crate::runtime::Built, String> {
             let core_binary = core.resolve_binary().map_err(|e| e.to_string())?;
-            crate::runtime::build(&binary, &home, &profile_path, &core_binary, check_only, &input)
+            let options = crate::runtime::Options { check_only, ..Default::default() };
+            crate::runtime::build(&binary, &home, &profile_path, &core_binary, &options, &input)
         })
         .await
         .map_err(|e| e.to_string())
@@ -1348,7 +1548,7 @@ impl Model {
 
     /// The panel's settings `mihobar-runtime` lays over the config, as the
     /// settings overlay patches them into a running core.
-    fn runtime_input(&self) -> serde_json::Value {
+    pub(crate) fn runtime_input(&self) -> serde_json::Value {
         let s = self.settings.get_untracked();
         let tun = s.core_settings.as_ref().is_some_and(|c| c.tun_enabled) && self.tun_permissions_ok();
         serde_json::json!({
@@ -1970,7 +2170,12 @@ impl Model {
     /// Reloads the selected config in the running core (ClashBar's
     /// `reloadConfig`: `PUT /configs?force=true`).
     pub async fn reload_config(&self) {
-        let Some(profile) = self.selected_config_path() else { return };
+        let _ = self.reload_config_checked().await;
+    }
+
+    /// Reloads the core's config; `Err`: why it was not.
+    pub(crate) async fn reload_config_checked(&self) -> Result<(), String> {
+        let Some(profile) = self.selected_config_path() else { return Err(self.tr_args("log.start.no_config", &[])) };
         let action = self.tr_args("log.action_name.reload_config", &[]);
         // The profile, the override and the panel's settings, written anew:
         // an override or profile that no longer passes leaves the core as
@@ -1980,7 +2185,7 @@ impl Model {
             Err(details) => {
                 self.log_app("error", self.tr_args("log.action.failed", &[&action, &details]));
                 self.handle_config_validation_failure(&profile, &details);
-                return;
+                return Err(details);
             }
         };
         let target = self.target.get_untracked();
@@ -2001,10 +2206,12 @@ impl Model {
                 self.reloading_config.set(false);
                 self.refresh_from_api().await;
                 self.refresh_proxy_groups().await;
+                Ok(())
             }
             Err(e) => {
                 self.reloading_config.set(false);
                 self.log_app("error", self.tr_args("log.action.failed", &[&action, &e]));
+                Err(e.to_string())
             }
         }
     }

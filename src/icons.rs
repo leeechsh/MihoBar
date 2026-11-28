@@ -39,6 +39,7 @@ icons! {
     z_usage => "<path d='M4 20V10'/><path d='M10 20V4'/><path d='M16 20v-7'/><path d='M22 20H2'/>";
     z_logs => "<path d='M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z'/><path d='M14 3v5h5'/><path d='M9 13h6'/><path d='M9 17h6'/>";
     z_rules => "<rect x='3' y='3' width='7' height='18' rx='2'/><path d='M10 8.5l4.6-3.4a2 2 0 0 1 2.8.4l1.2 1.6a2 2 0 0 1-.4 2.8L10 15'/><path d='M10 18h9a2 2 0 0 0 2-2v-2a2 2 0 0 0-2-2h-3'/>";
+    z_override => "<path d='M4 6h10'/><path d='M18 6h2'/><circle cx='16' cy='6' r='2'/><path d='M4 12h4'/><path d='M12 12h8'/><circle cx='10' cy='12' r='2'/><path d='M4 18h12'/><circle cx='18' cy='18' r='2'/>";
     z_devices => "<rect x='3' y='3' width='7' height='7' rx='1.5'/><rect x='14' y='3' width='7' height='7' rx='1.5'/><rect x='3' y='14' width='7' height='7' rx='1.5'/><rect x='14' y='14' width='7' height='7' rx='1.5'/>";
     z_user => "<circle cx='12' cy='8' r='4'/><path d='M4 21c0-4 3.6-7 8-7s8 3 8 7'/>";
     z_globe => "<circle cx='12' cy='12' r='9'/><path d='M3 12h18'/><path d='M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3z'/>";

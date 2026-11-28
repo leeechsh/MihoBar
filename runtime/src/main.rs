@@ -2,6 +2,7 @@
 //!
 //! ```text
 //! mihobar-runtime --home DIR --profile FILE --core MIHOMO [--check-only]
+//!                 [--override FILE] [--print]
 //! ```
 //!
 //! Reads the app's settings from stdin (one JSON object, `Input`), merges
@@ -11,7 +12,9 @@
 //! subscription so before it replaces the old one). Prints one JSON line:
 //! `{"ok":true,"runtime":…,"ignored":[…],"fallbacks":[…]}` or
 //! `{"ok":false,"error":…}`. A missing `override.yaml` is created with
-//! comments only.
+//! comments only. `--override FILE` reads that override instead (the
+//! dashboard checks a draft so before saving it); `--print` adds the
+//! result as `"yaml"` (its preview).
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -30,10 +33,12 @@ struct Args {
     profile: PathBuf,
     core: PathBuf,
     check_only: bool,
+    override_file: Option<PathBuf>,
+    print: bool,
 }
 
 fn args() -> Result<Args, String> {
-    let (mut home, mut profile, mut core, mut check_only) = (None, None, None, false);
+    let (mut home, mut profile, mut core, mut check_only, mut override_file, mut print) = (None, None, None, false, None, false);
     let mut it = std::env::args_os().skip(1);
     while let Some(arg) = it.next() {
         match arg.to_str() {
@@ -41,6 +46,8 @@ fn args() -> Result<Args, String> {
             Some("--profile") => profile = it.next().map(PathBuf::from),
             Some("--core") => core = it.next().map(PathBuf::from),
             Some("--check-only") => check_only = true,
+            Some("--override") => override_file = it.next().map(PathBuf::from),
+            Some("--print") => print = true,
             _ => return Err(format!("unknown argument {}", arg.to_string_lossy())),
         }
     }
@@ -49,6 +56,8 @@ fn args() -> Result<Args, String> {
         profile: profile.ok_or("--profile is missing")?,
         core: core.ok_or("--core is missing")?,
         check_only,
+        override_file,
+        print,
     })
 }
 
@@ -67,10 +76,11 @@ fn run() -> Result<serde_json::Value, String> {
     let input: Input = if stdin.trim().is_empty() { Input::default() } else { serde_json::from_str(&stdin).map_err(|e| format!("stdin: {e}"))? };
 
     let profile = std::fs::read_to_string(&args.profile).map_err(|e| format!("{}: {e}", args.profile.display()))?;
-    let override_path = args.home.join("override.yaml");
+    let default_override = args.home.join("override.yaml");
+    let override_path = args.override_file.clone().unwrap_or_else(|| default_override.clone());
     let override_text = match std::fs::read_to_string(&override_path) {
         Ok(text) => Some(text),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && override_path == default_override => {
             // A file to edit, with the syntax in its comments.
             let _ = std::fs::write(&override_path, OVERRIDE_TEMPLATE);
             None
@@ -97,6 +107,7 @@ fn run() -> Result<serde_json::Value, String> {
         "runtime": (!args.check_only).then(|| target.display().to_string()),
         "ignored": built.ignored,
         "fallbacks": built.fallbacks,
+        "yaml": args.print.then_some(built.yaml),
     }))
 }
 

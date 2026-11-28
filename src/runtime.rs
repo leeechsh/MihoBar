@@ -36,17 +36,36 @@ pub struct Built {
     pub ignored: Vec<String>,
     /// What was added because the result lacked it.
     pub fallbacks: Vec<String>,
+    /// The result itself (`Options::print`).
+    pub yaml: Option<String>,
+}
+
+/// How to run it.
+#[derive(Clone, Debug, Default)]
+pub struct Options {
+    /// Only check: write no runtime config.
+    pub check_only: bool,
+    /// An override other than `override.yaml` (a draft).
+    pub override_file: Option<PathBuf>,
+    /// Answer with the result's YAML.
+    pub print: bool,
 }
 
 /// Runs `binary` on `profile` in the core's home `home` with the core
 /// `core`; `input` is the panel's settings (JSON). `Err`: why the profile,
 /// the override or their result is no good (mihomo's own words when its
 /// check failed).
-pub fn build(binary: &Path, home: &Path, profile: &Path, core: &Path, check_only: bool, input: &serde_json::Value) -> Result<Built, String> {
+pub fn build(binary: &Path, home: &Path, profile: &Path, core: &Path, options: &Options, input: &serde_json::Value) -> Result<Built, String> {
     let mut command = Command::new(binary);
     command.arg("--home").arg(home).arg("--profile").arg(profile).arg("--core").arg(core);
-    if check_only {
+    if options.check_only {
         command.arg("--check-only");
+    }
+    if let Some(file) = &options.override_file {
+        command.arg("--override").arg(file);
+    }
+    if options.print {
+        command.arg("--print");
     }
     let mut child = command
         .stdin(Stdio::piped())
