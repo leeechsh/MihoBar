@@ -32,4 +32,10 @@ if [ "$#" -gt 0 ]; then
   exit
 fi
 with_profile App.test.tsx
+# A broken override.yaml in a home of its own.
+broken="$(mktemp -d)"
+mkdir -p "$broken/config"
+cp tests/fixtures/Mihobar.yaml "$broken/config/"
+cp tests/fixtures/broken-override.yaml "$broken/override.yaml"
+MIHOBAR_HOME="$broken" MIHOBAR_SHOW_PANEL=1 nsh test Override.test.tsx
 MIHOBAR_HOME="$(mktemp -d)" MIHOBAR_SHOW_PANEL=1 nsh test Fresh.test.tsx

@@ -142,6 +142,9 @@ test("opens the config menu", async () => {
   await app.waitFor("本地配置", { timeout: 5000 });
   expect(app.texts()).toContain("重载配置文件");
   expect(app.texts()).toContain("导入本地配置");
+  // The override's way in: the dashboard on its page.
+  await app.press("编辑覆写…");
+  await app.waitFor("启用覆写", { timeout: 5000 });
 });
 
 // The config menu is a submenu like a group's nodes: it opens as the

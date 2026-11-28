@@ -1455,7 +1455,7 @@ fn configs_menu(m: Model) -> impl IntoElement {
     };
     let (local_count, remote_count) = (local.clone(), remote.clone());
     // A subscription updates from its row's refresh button.
-    let (reload_m, finder_m, import_m, remote_m) = (m.clone(), m.clone(), m.clone(), m.clone());
+    let (reload_m, finder_m, import_m, remote_m, override_m) = (m.clone(), m.clone(), m.clone(), m.clone(), m.clone());
     let tr = |m: &Model, key: &'static str| {
         let m = m.clone();
         move || m.tr(key)
@@ -1488,6 +1488,8 @@ fn configs_menu(m: Model) -> impl IntoElement {
         })
         .into_element(),
         menu_row(icons::folder(), style::warning, tr(&m, "ui.quick.show_in_finder"), move || finder_m.show_config_dir()).into_element(),
+        // The override (dashboard): laid over every profile.
+        menu_row(icons::sliders(), style::indigo, tr(&m, "ui.quick.edit_override"), move || override_m.open_manager(Some(crate::model::ManagerSection::Overrides))).into_element(),
     ]);
     let remote_title_m = m.clone();
     let remote_list_m = m.clone();

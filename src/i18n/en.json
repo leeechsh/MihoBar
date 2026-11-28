@@ -579,5 +579,6 @@
 "z.override.no_runtime": "mihobar-runtime is missing from the app",
 "z.override.panel_gone": "The menu bar app is not answering",
 "z.override.panel_timeout": "The menu bar app did not answer in time",
-"z.override.rules.examples": "# One rule a line, before the profile's rules. A line starting with # is a comment.\n# The last part is a group of your profile (PROXY here), DIRECT or REJECT.\n# DOMAIN-SUFFIX,example.com,DIRECT\n# DOMAIN-KEYWORD,openai,PROXY\n# DOMAIN,ads.example.com,REJECT\n# IP-CIDR,192.168.0.0/16,DIRECT,no-resolve\n# GEOSITE,category-ads-all,REJECT\n# PROCESS-NAME,Telegram,PROXY"
+"z.override.rules.examples": "# One rule a line, before the profile's rules. A line starting with # is a comment.\n# The last part is a group of your profile (PROXY here), DIRECT or REJECT.\n# DOMAIN-SUFFIX,example.com,DIRECT\n# DOMAIN-KEYWORD,openai,PROXY\n# DOMAIN,ads.example.com,REJECT\n# IP-CIDR,192.168.0.0/16,DIRECT,no-resolve\n# GEOSITE,category-ads-all,REJECT\n# PROCESS-NAME,Telegram,PROXY",
+"ui.quick.edit_override": "Edit Override…"
 }

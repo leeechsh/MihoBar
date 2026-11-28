@@ -1585,7 +1585,42 @@ impl Model {
         ));
         message.push_str("\n\n");
         message.push_str(details);
-        self.present_alert(self.tr_args("app.config.validation_failed.title", &[]), message, "config-validation");
+        let title = self.tr_args("app.config.validation_failed.title", &[]);
+        // The override may be what fails: its page is a press away.
+        if self.override_in_use() {
+            self.present_override_alert(title, message);
+        } else {
+            self.present_alert(title, message, "config-validation");
+        }
+    }
+
+    /// The override is on and has more than comments.
+    pub(crate) fn override_in_use(&self) -> bool {
+        self.settings.with_untracked(|s| s.override_enabled)
+            && std::fs::read_to_string(self.override_file())
+                .is_ok_and(|text| text.lines().any(|l| !l.trim().is_empty() && !l.trim_start().starts_with('#')))
+    }
+
+    /// A failed check's alert with Edit Override beside OK.
+    fn present_override_alert(&self, title: String, message: String) {
+        {
+            let mut keys = self.services.alert_keys.borrow_mut();
+            let now = std::time::Instant::now();
+            if keys.get("config-validation").is_some_and(|at| now.duration_since(*at) < Duration::from_secs(5)) {
+                return;
+            }
+            keys.insert("config-validation".to_owned(), now);
+        }
+        let (ok, edit) = (self.tr("ui.action.ok"), self.tr("ui.quick.edit_override"));
+        let m = self.clone();
+        // Under the app root: the start or reload that failed has ended by
+        // the time the user answers.
+        run_root(async move {
+            let answer = alert_dialog().title(title).description(message).action("edit-override", edit).cancel("ok", ok).show().await;
+            if answer.ok().and_then(|a| a.action).as_deref() == Some("edit-override") {
+                m.open_manager(Some(ManagerSection::Overrides));
+            }
+        });
     }
 
     fn core_error_message(&self, error: &CoreError) -> String {

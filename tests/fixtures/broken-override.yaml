@@ -1,0 +1,3 @@
+# An override.yaml with a YAML error (Override.test.tsx): the core cannot
+# start on it, and the alert says so with a way to the override.
+dns: [oops

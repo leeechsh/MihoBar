@@ -579,5 +579,6 @@
 "z.override.no_runtime": "App 中缺少 mihobar-runtime",
 "z.override.panel_gone": "菜单栏应用没有响应",
 "z.override.panel_timeout": "菜单栏应用响应超时",
-"z.override.rules.examples": "# 每行一条规则，排在订阅规则之前；以 # 开头的行是注释。\n# 最后一项是订阅里的策略组名（这里用 PROXY 代替），或 DIRECT、REJECT。\n# DOMAIN-SUFFIX,example.com,DIRECT\n# DOMAIN-KEYWORD,openai,PROXY\n# DOMAIN,ads.example.com,REJECT\n# IP-CIDR,192.168.0.0/16,DIRECT,no-resolve\n# GEOSITE,category-ads-all,REJECT\n# PROCESS-NAME,Telegram,PROXY"
+"z.override.rules.examples": "# 每行一条规则，排在订阅规则之前；以 # 开头的行是注释。\n# 最后一项是订阅里的策略组名（这里用 PROXY 代替），或 DIRECT、REJECT。\n# DOMAIN-SUFFIX,example.com,DIRECT\n# DOMAIN-KEYWORD,openai,PROXY\n# DOMAIN,ads.example.com,REJECT\n# IP-CIDR,192.168.0.0/16,DIRECT,no-resolve\n# GEOSITE,category-ads-all,REJECT\n# PROCESS-NAME,Telegram,PROXY",
+"ui.quick.edit_override": "编辑覆写…"
 }
