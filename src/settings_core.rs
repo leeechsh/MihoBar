@@ -157,7 +157,7 @@ impl Model {
         let had_previous = previous != RuntimeConfig::default();
         if self.settings.with_untracked(|s| s.core_settings.is_none()) {
             self.settings.update(|s| s.core_settings = Some(incoming.to_core_settings()));
-        } else if had_previous && !self.preserve_settings_on_sync.get_untracked() {
+        } else if had_previous && !self.preserve_settings_on_sync.get_untracked() && !self.reloading_config.get_untracked() {
             let (old, new) = (previous.to_core_settings(), incoming.to_core_settings());
             if old != new {
                 self.update_core_settings(|s| {

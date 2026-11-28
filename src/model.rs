@@ -374,6 +374,9 @@ pub struct Model {
     /// The next read of the core's config keeps the kept settings (a start
     /// lays them over it).
     pub preserve_settings_on_sync: Signal<bool>,
+    /// The core reloads its config file (`PUT /configs`), which resets what
+    /// the kept settings lay over it: reads meanwhile do not follow it.
+    pub reloading_config: Signal<bool>,
     pub settings_feedback: Signal<Option<crate::settings_core::Feedback>>,
     pub settings_syncing: Signal<Option<String>>,
     pub port_edit_generation: Signal<u64>,
@@ -526,6 +529,7 @@ impl Model {
             api_ready: signal(false),
             runtime_config: signal(Default::default()),
             preserve_settings_on_sync: signal(false),
+            reloading_config: signal(false),
             settings_feedback: signal(None),
             settings_syncing: signal(None),
             port_edit_generation: signal(0),
@@ -1901,14 +1905,28 @@ impl Model {
         let Some(path) = self.selected_config_path() else { return };
         let action = self.tr_args("log.action_name.reload_config", &[]);
         let target = self.target.get_untracked();
+        // The core's home is the resolved directory (`working_directory_for`),
+        // and it refuses a path outside it: `/var/…` is `/private/var/…`.
+        let path = std::fs::canonicalize(&path).unwrap_or(path);
         let endpoint = Endpoint::PutConfigs { force: true, path: path.display().to_string(), payload: None };
-        match api::request_no_response(&target, &endpoint).await {
+        // The reload puts the file's mode, ports, TUN and log level back:
+        // the kept settings neither follow them nor stay undone.
+        self.reloading_config.set(true);
+        let result = api::request_no_response(&target, &endpoint).await;
+        match result {
             Ok(()) => {
                 self.log_app("info", self.tr_args("log.action.success", &[&action]));
+                // The reloaded file's ports fill the kept settings' empty ones.
+                self.refresh_from_api().await;
+                self.apply_settings_overlay("reload-overlay").await;
+                self.reloading_config.set(false);
                 self.refresh_from_api().await;
                 self.refresh_proxy_groups().await;
             }
-            Err(e) => self.log_app("error", self.tr_args("log.action.failed", &[&action, &e])),
+            Err(e) => {
+                self.reloading_config.set(false);
+                self.log_app("error", self.tr_args("log.action.failed", &[&action, &e]));
+            }
         }
     }
 

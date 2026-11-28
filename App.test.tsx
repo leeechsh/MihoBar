@@ -11,8 +11,13 @@ import { expect, open, test } from "nsh/test";
 // controls (the window's sidebar), so these tests see its first page; the
 // pages are checked in Rust (usage, conns) and by hand.
 async function manage(app) {
-  await app.press("固定").catch(() => {});
+  await pin(app);
   await app.press("仪表盘");
+}
+
+// Pins the panel; an earlier test may have left it pinned (取消固定).
+async function pin(app) {
+  if (app.count("取消固定") === 0) await app.press("固定");
 }
 
 // Stopped: the header's start/stop button offers to start again.
@@ -66,6 +71,36 @@ test("starts, switches mode and stops the core", async () => {
   await chosen("全局");
   await app.press("规则");
   await chosen("规则");
+  await app.press("停止");
+  await stopped(app);
+}, 60000);
+
+// Reloading the config file (a refreshed subscription, 重载配置文件) puts
+// its own mode back in the core: the kept mode is laid over it again and
+// stays kept.
+test("keeps the chosen mode across a config reload", async () => {
+  const app = await open(".", { platform: "macos", locale: "zh-Hans-CN", network: "live" });
+  await app.press("启动内核 >> nth=1");
+  await app.waitFor("MIHOMO v1.19.34", { timeout: 30000 });
+  const reads = async (label) => {
+    for (let i = 0; i < 50; i++) {
+      const a = await app.accessibility(label);
+      if (a && a.selected) return true;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    return false;
+  };
+  expect(await reads("规则")).toBe(true);
+  await app.press("全局");
+  expect(await reads("全局")).toBe(true);
+  await app.press("配置");
+  await app.press("重载配置文件");
+  await app.waitUntil(() => app.texts().some((t) => t.includes("已重载当前配置")), { timeout: 10000 });
+  // A few reads of the core later, still global.
+  await new Promise((r) => setTimeout(r, 3000));
+  expect(await reads("全局")).toBe(true);
+  await app.press("规则");
+  expect(await reads("规则")).toBe(true);
   await app.press("停止");
   await stopped(app);
 }, 60000);
@@ -183,13 +218,14 @@ test("applies core settings and lays them over a restart", async () => {
   const app = await open(".", { platform: "macos", locale: "zh-Hans-CN", network: "live" });
   await app.press("启动内核 >> nth=1");
   await app.waitFor("MIHOMO v1.19.34", { timeout: 30000 });
-  await app.press("固定");
+  await pin(app);
   await app.press("设置");
   await app.press("允许局域网");
   await app.waitFor("allow-lan 已保存", { timeout: 5000 });
-  // A port saves itself 750 ms after the last key.
+  // A port saves itself 750 ms after the last key. Left empty, a field
+  // shows the core's port as its placeholder.
   await app.clear("text:7897");
-  await app.type("text:0 >> nth=2", "7898");
+  await app.type("text:7897", "7898");
   await app.waitFor("代理端口已自动保存", { timeout: 5000 });
   // A restart lays the kept settings over the config (the core answers
   // again with them).
@@ -199,7 +235,7 @@ test("applies core settings and lays them over a restart", async () => {
   // Back as it was.
   await app.press("允许局域网");
   await app.clear("text:7898");
-  await app.type("text:0 >> nth=2", "7897");
+  await app.type("text:7898", "7897");
   await app.waitFor("代理端口已自动保存", { timeout: 5000 });
   await app.press("停止");
   await stopped(app);
@@ -214,9 +250,13 @@ test("shows the system proxy and TUN rows; the proxy needs the bundled helper", 
   await app.press("启动内核 >> nth=1");
   await app.waitFor("MIHOMO v1.19.34", { timeout: 30000 });
   // Outside an app bundle there is no helper to install: nothing changes,
-  // the row says why.
+  // the row says why. With a helper installed (a Mac that runs MihoBar),
+  // it answers only the signed app, so this one reads it as not started.
   await app.press("系统代理");
-  await app.waitFor("App 包内缺少 Helper", { timeout: 10000 });
+  await app.waitUntil(
+    () => app.texts().some((t) => t === "App 包内缺少 Helper" || t === "Helper 未启动"),
+    { timeout: 15000 },
+  );
   await app.press("停止");
   await stopped(app);
 }, 60000);
