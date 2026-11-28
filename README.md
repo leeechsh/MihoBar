@@ -40,10 +40,14 @@ A lean panel for everyday switching, and a full dashboard only when you need it.
 - 🧭 **A lean panel.** Proxy mode, profile, system proxy, TUN and your proxy
   groups (with latency tests) on the first tab; every setting on the second.
   Nothing you only need once a week.
-- 📊 **A full dashboard, only while it's open.** Connections, usage, logs and
-  rules, in the style of [metacubexd](https://github.com/MetaCubeX/metacubexd) /
+- 📊 **A full dashboard, only while it's open.** Connections, usage, logs,
+  rules and the override, in the style of [metacubexd](https://github.com/MetaCubeX/metacubexd) /
   [zashboard](https://github.com/leeechsh/zashboard). It runs as its **own
   process**: closing the window gives all of its memory back.
+- 🧩 **Your settings over any profile.** An override (DNS, hosts, your own
+  rules, anything mihomo reads) laid over every profile, edited in the
+  dashboard and checked with `mihomo -t` before it applies; subscription
+  updates never undo it.
 - 📈 **Usage history, kept locally.** Traffic by device, host, outbound,
   process and inbound user, recorded on your Mac (a month by default), with
   no browser storage and no cloud.
@@ -158,6 +162,10 @@ dns:                 # mappings merge key by key
   - DOMAIN-SUFFIX,example.com,DIRECT
 ```
 
+<p align="center">
+  <img src="./docs/images/dashboard-override.png" width="92%" alt="MihoBar dashboard: the override, edited as YAML" />
+</p>
+
 `key!:` replaces a key whole, and `<+.example.com>:` escapes a key that
 starts or ends with `+`. Mode, ports, allow-lan, IPv6, TCP concurrency, log
 level, the TUN switch and stack, and the controller stay the panel's (an
@@ -186,18 +194,26 @@ Building needs Rust and the [NSH](https://nsh.dev) CLI 0.7
 (`curl -fsSL https://nsh.dev/install.sh | sh`).
 
 ```bash
-scripts/package.sh    # .nsh/out/MihoBar.app, with the mihomo core and the privileged helper
-scripts/test.sh       # unit tests and UI tests (headless), in a fresh data directory
+scripts/package.sh    # .nsh/out/MihoBar.app, with the mihomo core, the privileged helper and mihobar-runtime
+scripts/test.sh       # unit tests and UI tests (headless), in fresh data directories
 ```
 
 <details>
-<summary><strong>Packaging, the helper and TUN</strong></summary>
+<summary><strong>Packaging, the helper, mihobar-runtime and TUN</strong></summary>
 
 `scripts/package.sh` fetches the mihomo core if needed
 (`scripts/fetch-mihomo.sh`), runs `nsh package --target macos`, builds the
-helper (`helper/`), puts it in `Contents/Library/HelperTools` with its
-launchd plist, and signs both ad hoc (`dev.mihobar.helper`,
-`dev.mihobar.app`; set `SIGN_IDENTITY` for a Developer ID).
+helper (`helper/`) into `Contents/Library/HelperTools` with its launchd
+plist and the runtime config builder (`runtime/`) into
+`Contents/MacOS/mihobar-runtime`, and signs them ad hoc
+(`dev.mihobar.helper`, `dev.mihobar.runtime`, `dev.mihobar.app`; set
+`SIGN_IDENTITY` for a Developer ID).
+
+`mihobar-runtime` merges the selected profile, `override.yaml` and the
+panel's settings into `runtime/config.yaml` and checks it with `mihomo -t`,
+for each start, restart, switch and reload, then exits: the menu bar app
+parses no YAML itself. Its merge rules are unit-tested in `runtime/`
+(`cargo test --manifest-path runtime/Cargo.toml`).
 
 The system proxy is set by a root helper
 (`/Library/PrivilegedHelperTools/dev.mihobar.helper`, a launchd XPC service
@@ -216,7 +232,11 @@ sudo launchctl bootout system/dev.mihobar.helper; sudo rm -f /Library/LaunchDaem
 `scripts/test.sh` runs `nsh test` with `MIHOBAR_HOME` set to a fresh
 directory, so your data directory is never touched. Tests that start a core
 use the fixture profile's controller `127.0.0.1:9097` and mixed port 7897,
-so the script refuses to run while another core holds those ports. The subscription test
+so the script refuses to run while another core holds those ports. The app's
+tests start from `tests/fixtures/Mihobar.yaml` with
+`tests/fixtures/override.yaml`; `Override.test.tsx` runs in a home of its
+own with a broken override, and `Fresh.test.tsx` in an empty one. The
+subscription test
 downloads `http://127.0.0.1:8765/sub.yaml`: serve a mihomo config under that
 name first, for example
 
@@ -238,7 +258,7 @@ carries the release notes (Markdown; keep `#` headings with
 `--cleanup=verbatim`):
 
 ```bash
-git tag -a v0.2.4 --cleanup=verbatim -F notes.md && git push origin v0.2.4
+git tag -a v0.2.9 --cleanup=verbatim -F notes.md && git push origin v0.2.9
 ```
 
 Running the workflow by hand replaces the `alpha` pre-release instead.
@@ -250,8 +270,13 @@ Running the workflow by hand replaces the `alpha` pre-release instead.
 
 In the app bundle, the dashboard is a process of its own, started by the
 panel (`MIHOBAR_ADVANCED` names its first page) and reading the same core;
-closing its window ends the process. Outside a bundle (development, tests) it
-opens in the panel's process. Its settings are kept in `state/advanced.json`.
+closing its window ends the process. The two talk over the dashboard's
+stdin and stdout, one JSON object a line (`src/ipc.rs`): the dashboard asks
+the panel to apply the override (the panel reloads the core), and the panel
+tells an open dashboard which page to show. Nothing polls: the panel sees
+the dashboard end as the pipe closing. Outside a bundle (development, tests)
+it opens in the panel's process. Its settings are kept in
+`state/advanced.json`.
 
 Usage is counted by the menu bar process whenever the core runs: it reads the
 core's connections every 5 s (every second while something shows them), adds
