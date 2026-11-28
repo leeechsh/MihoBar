@@ -130,6 +130,7 @@ anywhere.
 | 📈 Dashboard: **Usage** | Traffic by device, inbound user, host, outbound or process over a time range, with a chart and details |
 | 🪵 Dashboard: **Logs** | MihoBar's and the core's logs together, with history; filter by source, level and type; regex search; download |
 | 📚 Dashboard: **Rules** | Rules with hits and their proxy chains, a switch for each rule, rule providers |
+| 🧩 Dashboard: **Override** | `override.yaml` laid over every profile: YAML editor, DNS form, custom rules, preview |
 | 🦶 Panel footer | MihoBar's and the core's versions: check and update both in place |
 
 📁 Data lives in `~/Library/Application Support/mihobar` (profiles in
@@ -142,10 +143,13 @@ SOCKS or mixed port gets `mixed-port: 7897`.
 
 ## 🧩 Override
 
-`~/Library/Application Support/mihobar/override.yaml` is laid over every
-profile: DNS, hosts, sniffer, your own rules and anything else mihomo
-reads, without touching the profile file (a subscription update keeps it).
-It follows [Mihomo Party's override syntax](https://clashparty.org/docs/guide/override/yaml):
+`override.yaml` is laid over every profile: DNS, hosts, sniffer, your own
+rules and anything else mihomo reads, without touching the profile file (a
+subscription update keeps it). Edit it in the Dashboard's **Override** page
+(**Profile → Edit Override…** opens it): YAML with highlighting, a DNS form,
+custom rules (with commented examples), and a preview of what the core would
+run. **Save & Apply** checks it and reloads the core; a switch turns it off
+and on. It follows [Mihomo Party's override syntax](https://clashparty.org/docs/guide/override/yaml):
 
 ```yaml
 dns:                 # mappings merge key by key
@@ -160,8 +164,9 @@ level, the TUN switch and stack, and the controller stay the panel's (an
 override's are ignored). The core runs the result, `runtime/config.yaml`,
 after `mihomo -t` passes it; a subscription or override it does not pass
 leaves the running config as it was. While TUN is on, a result without DNS
-gets a default one. The override is read when the core starts, restarts,
-switches profile or reloads.
+gets a default one. The merge runs in a short-lived helper process
+(`mihobar-runtime`), so a large subscription costs the menu bar app no
+memory.
 
 ## 🔄 Updates
 
