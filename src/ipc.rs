@@ -3,7 +3,9 @@
 //! object a line. A request `{"id":1,"op":"apply-overrides","value":…}`
 //! gets `{"id":1,"ok":true,"value":…}` or `{"id":1,"ok":false,"error":…}`.
 //! Nothing polls: each side reads its pipe on a thread of its own, and the
-//! menu bar process sees the dashboard end as its pipe closing.
+//! menu bar process sees the dashboard end as its pipe closing. The menu
+//! bar process also tells the dashboard's what to show, with a notice: no
+//! id, no reply (`{"op":"show","value":"overrides"}`).
 
 use serde_json::{Value, json};
 
@@ -11,6 +13,24 @@ use serde_json::{Value, json};
 pub const APPLY_OVERRIDES: &str = "apply-overrides";
 /// Turns the override on or off (`value`: a bool), then applies it.
 pub const SET_OVERRIDE_ENABLED: &str = "set-override-enabled";
+/// A notice to the dashboard: show the page `value` (`ManagerSection::key`).
+pub const SHOW: &str = "show";
+
+/// A notice as it is sent (no id: nothing answers it).
+pub fn notice_line(op: &str, value: &Value) -> String {
+    json!({ "op": op, "value": value }).to_string()
+}
+
+/// A notice as it arrives: its op and value. `None`: not one (a reply,
+/// which has an id, or a stray line).
+pub fn parse_notice(line: &str) -> Option<(String, Value)> {
+    let v: Value = serde_json::from_str(line.trim()).ok()?;
+    if v.get("id").is_some() {
+        return None;
+    }
+    let op = v.get("op")?.as_str()?.to_owned();
+    Some((op, v.get("value").cloned().unwrap_or(Value::Null)))
+}
 
 /// A request as it is sent.
 pub fn request_line(id: u64, op: &str, value: &Value) -> String {
@@ -58,6 +78,15 @@ mod tests {
         assert_eq!(parse_reply(&ok), Some((7, Ok(json!({ "applied": true })))));
         let err = reply_line(8, &Err("bad".into()));
         assert_eq!(parse_reply(&err), Some((8, Err("bad".into()))));
+    }
+
+    #[test]
+    fn tells_notices_from_replies() {
+        let notice = notice_line(SHOW, &json!("overrides"));
+        assert_eq!(parse_notice(&notice), Some((SHOW.to_owned(), json!("overrides"))));
+        // A reply reader skips it (no id), a notice reader skips replies.
+        assert_eq!(parse_reply(&notice), None);
+        assert_eq!(parse_notice(&reply_line(1, &Ok(json!(null)))), None);
     }
 
     #[test]

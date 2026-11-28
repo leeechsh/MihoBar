@@ -381,7 +381,8 @@ fn tabs(m: Model) -> impl IntoElement {
         },
         || false,
     )
-    .on_press(move || manage_m.open_manager(None));
+    // The dashboard's first page (`编辑覆写…` opens another).
+    .on_press(move || manage_m.open_manager(Some(crate::model::ManagerSection::Connections)));
     // A segmented control (AppKit's `NSSegmentedControl`): the segments on
     // a rounded track, the chosen one raised.
     view().pb(px(style::SPACE4)).child(

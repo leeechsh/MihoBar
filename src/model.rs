@@ -346,6 +346,9 @@ pub struct Model {
     /// The management window is open, showing `manager_section`.
     pub manager_open: Signal<bool>,
     pub manager_section: Signal<ManagerSection>,
+    /// The override page shows edits not saved yet (`show_section` keeps
+    /// it rather than lose them).
+    pub override_unsaved: Signal<bool>,
     /// The menu bar process counts usage (the usage settings' tracking).
     pub usage_tracking: Signal<bool>,
     /// The core's upload and download since it started (bytes).
@@ -526,6 +529,7 @@ impl Model {
             z_logs_paused: signal(false),
             z_settings: signal(if advanced { crate::conns::AdvancedSettings::load(&wd_state.join("advanced.json")) } else { Default::default() }),
             manager_section: signal(ManagerSection::Connections),
+            override_unsaved: signal(false),
             history: signal(TrafficHistory::default()),
             connections_count: signal(0),
             groups: signal(Vec::new()),
@@ -824,11 +828,18 @@ impl Model {
     }
 
     /// Starts the advanced window's process, or brings it forward when it
-    /// runs.
-    fn open_advanced_process(&self, exe: &std::path::Path) {
+    /// runs, on `section` when one is asked for (its process started on
+    /// one only learns of another over its pipe).
+    fn open_advanced_process(&self, exe: &std::path::Path, section: Option<ManagerSection>) {
         let mut child = self.services.advanced_child.borrow_mut();
         if let Some(running) = child.as_mut() {
             if matches!(running.try_wait(), Ok(None)) {
+                if let (Some(section), Some(stdin)) = (section, self.services.advanced_stdin.borrow_mut().as_mut()) {
+                    use std::io::Write;
+                    // A process ending already: nothing to show.
+                    let line = crate::ipc::notice_line(crate::ipc::SHOW, &serde_json::Value::from(section.key()));
+                    let _ = writeln!(stdin, "{line}").and_then(|_| stdin.flush());
+                }
                 activate_process(running.id());
                 return;
             }
@@ -972,6 +983,8 @@ impl Model {
                     if let Some(tx) = m.services.panel_replies.borrow_mut().remove(&id) {
                         let _ = tx.send(result);
                     }
+                } else if let Some((op, value)) = crate::ipc::parse_notice(&line) {
+                    m.take_notice(&op, &value);
                 }
             }
             // The panel's process is gone: nothing will answer.
@@ -981,6 +994,29 @@ impl Model {
                 let _ = tx.send(Err(m.tr("z.override.panel_gone")));
             }
         });
+    }
+
+    /// A notice from the panel's process (`ipc`): `show` a page.
+    fn take_notice(&self, op: &str, value: &serde_json::Value) {
+        if op == crate::ipc::SHOW {
+            if let Some(section) = value.as_str().and_then(ManagerSection::from_key) {
+                self.show_section(section);
+            }
+        }
+    }
+
+    /// Shows `section` in the open management window, unless the override
+    /// page has edits not saved: leaving would drop them, so it stays (the
+    /// window still comes forward).
+    pub(crate) fn show_section(&self, section: ManagerSection) {
+        let current = self.manager_section.get_untracked();
+        let keep = current == ManagerSection::Overrides
+            && section != current
+            && self.manager_open.get_untracked()
+            && self.override_unsaved.get_untracked();
+        if !keep {
+            self.manager_section.set(section);
+        }
     }
 
     /// Collects the advanced window's process once it ends (its window
@@ -1185,14 +1221,18 @@ impl Model {
     /// Opens the management window (on `section`, or where it was) and
     /// brings it forward.
     pub fn open_manager(&self, section: Option<ManagerSection>) {
-        if let Some(section) = section {
-            self.manager_section.set(section);
-        }
-        // In the app bundle, the window is a process of its own.
+        // In the app bundle, the window is a process of its own: this is
+        // the page it starts on, and a running one is told (`ipc`).
         if let Some(exe) = bundled_executable() {
+            if let Some(section) = section {
+                self.manager_section.set(section);
+            }
             self.side_popover.set(None);
-            self.open_advanced_process(&exe);
+            self.open_advanced_process(&exe, section);
             return;
+        }
+        if let Some(section) = section {
+            self.show_section(section);
         }
         if self.z_logs.with_untracked(|l| l.is_empty()) {
             self.load_z_log_history();

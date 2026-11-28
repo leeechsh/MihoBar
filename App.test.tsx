@@ -348,3 +348,25 @@ test("edits, saves and switches the override in the dashboard", async () => {
   await app.press("停止");
   await stopped(app);
 }, 90000);
+
+// The Dashboard button opens the dashboard's first page, except over an
+// override page with edits not saved, which stays.
+test("the Dashboard button keeps unsaved override edits", async () => {
+  const app = await open(".", { platform: "macos", locale: "zh-Hans-CN" });
+  await pin(app);
+  await app.press("配置");
+  await app.press("编辑覆写…");
+  await app.waitFor("启用覆写", { timeout: 5000 });
+  // An unsaved edit, whichever DNS an earlier test saved.
+  const unsaved = () => app.texts().some((t) => t.includes("有未保存的修改"));
+  await app.press("DNS");
+  await app.press("覆盖");
+  if (!unsaved()) await app.press("使用订阅的 DNS");
+  await app.waitUntil(unsaved, { timeout: 5000 });
+  await app.press("仪表盘");
+  expect(app.texts()).toContain("启用覆写");
+  await app.press("还原");
+  await app.press("仪表盘");
+  await app.waitFor("搜索 | 正则", { timeout: 5000 });
+  expect(app.texts()).not.toContain("启用覆写");
+}, 60000);

@@ -170,6 +170,16 @@ pub fn override_page(m: Model) -> impl IntoElement {
         rules_custom: signal(false),
     };
     state.load_forms(&m.tr("z.override.rules.examples"));
+    // The window keeps this page while it has edits not saved.
+    {
+        let m = m.clone();
+        effect(move || {
+            let dirty = state.dirty();
+            if m.override_unsaved.get_untracked() != dirty {
+                m.override_unsaved.set(dirty);
+            }
+        });
+    }
     view()
         .flex_1()
         .pt(px(30.0))
