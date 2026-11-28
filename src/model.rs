@@ -1212,6 +1212,11 @@ impl Model {
         self.services.wd.config_dir()
     }
 
+    /// Where the runtime config is written (`mihobar-runtime`).
+    pub fn runtime_dir(&self) -> PathBuf {
+        self.services.wd.root().join("runtime")
+    }
+
     pub fn reload_configs(&self) {
         let files: Vec<String> = config::scan_config_files(&self.config_dir())
             .iter()
@@ -1288,7 +1293,7 @@ impl Model {
         }
         let path = self.config_dir().join(&name);
         if self.services.core.is_running() {
-            if let Some(details) = self.config_validation_failure(&path).await {
+            if let Err(details) = self.prepare_runtime(&path, true).await {
                 self.handle_config_validation_failure(&path, &details);
                 return;
             }
@@ -1300,6 +1305,58 @@ impl Model {
             self.log_app("info", self.tr_args("log.config.changed_restart", &[]));
             self.restart_core().await;
         }
+    }
+
+    /// The config the core runs `profile` with: `runtime/config.yaml`, the
+    /// profile with `override.yaml` and the panel's settings laid over it,
+    /// checked (`mihobar-runtime`); `check_only`: checked, nothing written,
+    /// the profile itself returned. Without `mihobar-runtime` (a build that
+    /// lacks it), the profile itself, checked. `Err`: why it cannot run.
+    pub(crate) async fn prepare_runtime(&self, profile: &Path, check_only: bool) -> Result<PathBuf, String> {
+        let Some(binary) = crate::runtime::binary() else {
+            self.log_app("warning", "mihobar-runtime not found: the core runs the profile as it is (no override.yaml)");
+            return match self.config_validation_failure(profile).await {
+                Some(details) => Err(details),
+                None => Ok(profile.to_path_buf()),
+            };
+        };
+        let core = self.services.core.clone();
+        let home = self.services.wd.root().to_path_buf();
+        let (profile_path, input) = (profile.to_path_buf(), self.runtime_input());
+        let built = blocking(move || -> Result<crate::runtime::Built, String> {
+            let core_binary = core.resolve_binary().map_err(|e| e.to_string())?;
+            crate::runtime::build(&binary, &home, &profile_path, &core_binary, check_only, &input)
+        })
+        .await
+        .map_err(|e| e.to_string())
+        .and_then(|r| r);
+        let built = match built {
+            Ok(built) => built,
+            Err(e) => {
+                let details = e.trim().to_owned();
+                return Err(if details.is_empty() { self.tr_args("ui.common.unknown", &[]) } else { details });
+            }
+        };
+        if !built.ignored.is_empty() {
+            self.log_app("warning", format!("override.yaml: the panel manages {}: ignored", built.ignored.join(", ")));
+        }
+        if !built.fallbacks.is_empty() {
+            self.log_app("info", format!("runtime config: added {} (the result had none)", built.fallbacks.join(", ")));
+        }
+        Ok(built.runtime.filter(|_| !check_only).unwrap_or_else(|| profile.to_path_buf()))
+    }
+
+    /// The panel's settings `mihobar-runtime` lays over the config, as the
+    /// settings overlay patches them into a running core.
+    fn runtime_input(&self) -> serde_json::Value {
+        let s = self.settings.get_untracked();
+        let tun = s.core_settings.as_ref().is_some_and(|c| c.tun_enabled) && self.tun_permissions_ok();
+        serde_json::json!({
+            "panel": s.core_settings,
+            "tun": tun,
+            "tun_stack": if tun { self.preferred_tun_stack() } else { None },
+            "override_enabled": s.override_enabled,
+        })
     }
 
     async fn config_validation_failure(&self, path: &Path) -> Option<String> {
@@ -1378,24 +1435,18 @@ impl Model {
             self.report_start_failure(message, trigger, false);
             return;
         };
-        if let Some(details) = self.config_validation_failure(&path).await {
-            self.handle_config_validation_failure(&path, &details);
-            if trigger == StartTrigger::Auto {
-                let file = path.file_name().and_then(|n| n.to_str()).unwrap_or("").to_owned();
-                self.startup_error.set(Some(self.tr_args("app.config.validation_failed.startup", &[&file])));
-                self.status.set(RuntimeStatus::Stopped);
-                self.api_status.set(ApiStatus::Unknown);
-            } else {
-                self.status.set(RuntimeStatus::Failed);
-                self.api_status.set(ApiStatus::Failed);
+        let runtime = match self.prepare_runtime(&path, false).await {
+            Ok(runtime) => runtime,
+            Err(details) => {
+                self.handle_config_validation_failure(&path, &details);
+                self.mark_start_rejected(&path, trigger);
+                return;
             }
-            return;
-        }
+        };
         let controller = self.apply_controller_from_config(&path);
         self.status.set(RuntimeStatus::Starting);
         let core = self.services.core.clone();
-        let launch_path = path.clone();
-        let result = blocking(move || core.start(&launch_path, &controller)).await;
+        let result = blocking(move || core.start(&runtime, &controller)).await;
         match result {
             Ok(Ok(_pid)) => self.complete_bootstrap(&path, true).await,
             Ok(Err(e)) => {
@@ -1406,6 +1457,20 @@ impl Model {
                 let message = self.tr_args("log.start.failed", &[&e]);
                 self.report_start_failure(message, trigger, true);
             }
+        }
+    }
+
+    /// The profile (or what the override makes of it) cannot run: an
+    /// automatic start reads as stopped, with why; a manual one as failed.
+    fn mark_start_rejected(&self, path: &Path, trigger: StartTrigger) {
+        if trigger == StartTrigger::Auto {
+            let file = path.file_name().and_then(|n| n.to_str()).unwrap_or("").to_owned();
+            self.startup_error.set(Some(self.tr_args("app.config.validation_failed.startup", &[&file])));
+            self.status.set(RuntimeStatus::Stopped);
+            self.api_status.set(ApiStatus::Unknown);
+        } else {
+            self.status.set(RuntimeStatus::Failed);
+            self.api_status.set(ApiStatus::Failed);
         }
     }
 
@@ -1496,16 +1561,18 @@ impl Model {
             self.report_restart_failure(message);
             return;
         };
-        if let Some(details) = self.config_validation_failure(&path).await {
-            self.handle_config_validation_failure(&path, &details);
-            return;
-        }
+        let runtime = match self.prepare_runtime(&path, false).await {
+            Ok(runtime) => runtime,
+            Err(details) => {
+                self.handle_config_validation_failure(&path, &details);
+                return;
+            }
+        };
         let controller = self.apply_controller_from_config(&path);
         self.prepare_feature_recovery().await;
         self.stop_streams();
         let core = self.services.core.clone();
-        let launch_path = path.clone();
-        match blocking(move || core.restart(&launch_path, &controller)).await {
+        match blocking(move || core.restart(&runtime, &controller)).await {
             Ok(Ok(_)) => self.complete_bootstrap(&path, false).await,
             Ok(Err(e)) => self.report_restart_failure(self.tr_args("log.restart.failed", &[&self.core_error_message(&e)])),
             Err(e) => self.report_restart_failure(self.tr_args("log.restart.failed", &[&e])),
@@ -1868,9 +1935,10 @@ impl Model {
             self.log_app("info", self.tr_args("log.config.import.cancelled", &[&file_name]));
             return;
         }
-        let result = std::fs::read(&source)
-            .map_err(|e| e.to_string())
-            .and_then(|data| config::write_config_data(&data, &target));
+        let result = match std::fs::read(&source) {
+            Ok(data) => self.write_checked_config(data, &target).await,
+            Err(e) => Err(e.to_string()),
+        };
         match result {
             Ok(_) => {
                 self.log_app("info", self.tr_args("log.config.import_local.success", &[&file_name]));
@@ -1902,8 +1970,19 @@ impl Model {
     /// Reloads the selected config in the running core (ClashBar's
     /// `reloadConfig`: `PUT /configs?force=true`).
     pub async fn reload_config(&self) {
-        let Some(path) = self.selected_config_path() else { return };
+        let Some(profile) = self.selected_config_path() else { return };
         let action = self.tr_args("log.action_name.reload_config", &[]);
+        // The profile, the override and the panel's settings, written anew:
+        // an override or profile that no longer passes leaves the core as
+        // it runs.
+        let path = match self.prepare_runtime(&profile, false).await {
+            Ok(path) => path,
+            Err(details) => {
+                self.log_app("error", self.tr_args("log.action.failed", &[&action, &details]));
+                self.handle_config_validation_failure(&profile, &details);
+                return;
+            }
+        };
         let target = self.target.get_untracked();
         // The core's home is the resolved directory (`working_directory_for`),
         // and it refuses a path outside it: `/var/…` is `/private/var/…`.

@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Builds .nsh/out/MihoBar.app with its privileged helper inside
 # (Contents/Library/HelperTools and LaunchDaemons, as ClashBar's bundle
-# carries com.clashbar.helper), signed ad hoc with the identifiers the
-# helper and the app check: dev.mihobar.app and dev.mihobar.helper.
+# carries com.clashbar.helper) and its runtime config builder beside the
+# executable (Contents/MacOS/mihobar-runtime), signed ad hoc with the
+# identifiers the helper and the app check: dev.mihobar.app and
+# dev.mihobar.helper (and dev.mihobar.runtime).
 # Set SIGN_IDENTITY to a Developer ID to sign for distribution.
 set -euo pipefail
 
@@ -14,6 +16,7 @@ APP="$ROOT/.nsh/out/MihoBar.app"
 
 (cd "$ROOT" && nsh package --target macos)
 (cd "$ROOT/helper" && cargo build --release)
+(cd "$ROOT/runtime" && cargo build --release)
 
 HELPER_DIR="$APP/Contents/Library/HelperTools"
 PLIST_DIR="$APP/Contents/Library/LaunchDaemons"
@@ -47,7 +50,11 @@ for key in NSLocationWhenInUseUsageDescription NSLocationUsageDescription; do
   /usr/libexec/PlistBuddy -c "Add :$key string 'MihoBar uses your current Wi-Fi name to switch proxy config profiles automatically.'" "$APP/Contents/Info.plist"
 done
 
+# The runtime config builder (src/runtime.rs), beside the app's executable.
+cp "$ROOT/runtime/target/release/mihobar-runtime" "$APP/Contents/MacOS/mihobar-runtime"
+
 codesign --force --sign "$IDENTITY" --identifier dev.mihobar.helper --options runtime "$HELPER_DIR/dev.mihobar.helper"
+codesign --force --sign "$IDENTITY" --identifier dev.mihobar.runtime --options runtime "$APP/Contents/MacOS/mihobar-runtime"
 codesign --force --sign "$IDENTITY" --identifier dev.mihobar.app "$APP"
 codesign --verify --deep --strict "$APP"
 echo "packaged $APP"

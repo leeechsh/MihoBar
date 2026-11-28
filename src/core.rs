@@ -419,7 +419,9 @@ fn wait_for(flag: &AtomicBool, timeout: Duration) -> bool {
 pub fn working_directory_for(config: &Path) -> PathBuf {
     let dir = std::fs::canonicalize(config.parent().unwrap_or(Path::new("/")))
         .unwrap_or_else(|_| config.parent().unwrap_or(Path::new("/")).to_path_buf());
-    if dir.file_name().is_some_and(|n| n == "config") {
+    // A profile in `config/` and the runtime config in `runtime/` run in
+    // the data directory, where the profiles' providers and rule sets are.
+    if dir.file_name().is_some_and(|n| n == "config" || n == "runtime") {
         dir.parent().map(Path::to_path_buf).unwrap_or(dir)
     } else {
         dir

@@ -15,6 +15,7 @@ pub mod icons;
 pub mod model;
 pub mod paths;
 pub mod proxy;
+pub mod runtime;
 pub mod settings;
 pub mod settings_core;
 pub mod stream;

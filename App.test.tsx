@@ -75,6 +75,18 @@ test("starts, switches mode and stops the core", async () => {
   await stopped(app);
 }, 60000);
 
+// The core runs the profile with override.yaml laid over it (the fixture
+// adds a group and leaves the panel's mode alone).
+test("runs the profile with override.yaml laid over it", async () => {
+  const app = await open(".", { platform: "macos", locale: "zh-Hans-CN", network: "live" });
+  await app.press("启动内核 >> nth=1");
+  await app.waitFor("MIHOMO v1.19.34", { timeout: 30000 });
+  await app.waitFor("Override Group", { timeout: 10000 });
+  expect((await app.accessibility("规则"))?.selected).toBe(true);
+  await app.press("停止");
+  await stopped(app);
+}, 60000);
+
 // Reloading the config file (a refreshed subscription, 重载配置文件) puts
 // its own mode back in the core: the kept mode is laid over it again and
 // stays kept.

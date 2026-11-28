@@ -179,6 +179,8 @@ pub struct Settings {
     pub auto_update_core: bool,
     /// How the core updates (`core_updates`).
     pub core_update_mode: Option<CoreUpdateMode>,
+    /// `override.yaml` is laid over every profile (the dashboard's switch).
+    pub override_enabled: bool,
 }
 
 impl Settings {
@@ -215,6 +217,7 @@ impl Default for Settings {
             auto_check_updates: true,
             auto_update_core: true,
             core_update_mode: None,
+            override_enabled: true,
         }
     }
 }

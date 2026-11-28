@@ -1,0 +1,10 @@
+# Laid over the fixture profile by scripts/test.sh, as a user's
+# override.yaml: a group the profile does not have, a rule before the
+# profile's, and a panel-managed key (ignored: the profile's mode stays).
+proxy-groups+:
+  - name: Override Group
+    type: select
+    proxies: [REJECT-DROP]
++rules:
+  - DOMAIN,override.mihobar.test,DIRECT
+mode: global

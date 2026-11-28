@@ -133,11 +133,35 @@ anywhere.
 | 🦶 Panel footer | MihoBar's and the core's versions: check and update both in place |
 
 📁 Data lives in `~/Library/Application Support/mihobar` (profiles in
-`config/`, the core in `core/mihomo`, logs in `logs/`, usage in `usage/`).
+`config/`, the override in `override.yaml`, the config the core runs in
+`runtime/`, the core in `core/mihomo`, logs in `logs/`, usage in `usage/`).
 
 🔌 The core's controller (for dashboards and scripts) is your profile's
 `external-controller`, else `127.0.0.1:9090`; a profile without an HTTP,
 SOCKS or mixed port gets `mixed-port: 7897`.
+
+## 🧩 Override
+
+`~/Library/Application Support/mihobar/override.yaml` is laid over every
+profile: DNS, hosts, sniffer, your own rules and anything else mihomo
+reads, without touching the profile file (a subscription update keeps it).
+It follows [Mihomo Party's override syntax](https://clashparty.org/docs/guide/override/yaml):
+
+```yaml
+dns:                 # mappings merge key by key
+  nameserver: [https://dns.alidns.com/dns-query]
++rules:              # before the profile's rules (rules+: after them, before MATCH)
+  - DOMAIN-SUFFIX,example.com,DIRECT
+```
+
+`key!:` replaces a key whole, and `<+.example.com>:` escapes a key that
+starts or ends with `+`. Mode, ports, allow-lan, IPv6, TCP concurrency, log
+level, the TUN switch and stack, and the controller stay the panel's (an
+override's are ignored). The core runs the result, `runtime/config.yaml`,
+after `mihomo -t` passes it; a subscription or override it does not pass
+leaves the running config as it was. While TUN is on, a result without DNS
+gets a default one. The override is read when the core starts, restarts,
+switches profile or reloads.
 
 ## 🔄 Updates
 

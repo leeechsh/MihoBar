@@ -1,0 +1,32 @@
+[package]
+name = "mihobar-runtime"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+publish = false
+description = "Builds MihoBar's runtime config: a profile, override.yaml and the panel's settings, checked with mihomo -t."
+
+# A process of its own, started by the menu bar app for each start, switch
+# and reload and gone right after: the YAML it parses (a large
+# subscription takes tens of MB for a moment) never stays in the app.
+# Built on its own, like the helper.
+[workspace]
+
+[[bin]]
+name = "mihobar-runtime"
+path = "src/main.rs"
+
+[lib]
+name = "mihobar_runtime"
+path = "src/lib.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_yaml_ng = "0.10"
+
+[profile.release]
+strip = true
+opt-level = "s"
+lto = true
+codegen-units = 1

@@ -153,7 +153,7 @@ impl Model {
             return;
         }
         let result = match self.download(&url).await {
-            Ok(data) => config::write_config_data(&data, &target),
+            Ok(data) => self.write_checked_config(data, &target).await,
             Err(e) => Err(e),
         };
         match result {
@@ -181,6 +181,25 @@ impl Model {
                 self.remote_import_alert(false, message).await;
             }
         }
+    }
+
+    /// Writes a downloaded or picked config to `target` once mihomo takes
+    /// it (with `override.yaml` and the panel's settings laid over it, as it
+    /// would run): one that does not leaves the old file as it was.
+    /// `Ok(false)`: `target` already holds it.
+    pub(crate) async fn write_checked_config(&self, data: Vec<u8>, target: &std::path::Path) -> Result<bool, String> {
+        config::check_config_data(&data)?;
+        if config::config_unchanged(&data, target) {
+            return Ok(false);
+        }
+        let dir = self.runtime_dir();
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let candidate = dir.join("candidate.yaml");
+        std::fs::write(&candidate, &data).map_err(|e| e.to_string())?;
+        let checked = self.prepare_runtime(&candidate, true).await;
+        let _ = std::fs::remove_file(&candidate);
+        checked?;
+        config::write_config_data(&data, target)
     }
 
     async fn remote_import_alert(&self, success: bool, message: String) {
@@ -218,7 +237,7 @@ impl Model {
         }
         let now = crate::format::now_secs();
         let result = match self.download(&sub.url).await {
-            Ok(data) => config::write_config_data(&data, &self.config_dir().join(&file)),
+            Ok(data) => self.write_checked_config(data, &self.config_dir().join(&file)).await,
             Err(e) => Err(e),
         };
         self.settings.update(|s| {

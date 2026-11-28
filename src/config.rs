@@ -30,6 +30,19 @@ pub fn scan_config_files(dir: &Path) -> Vec<PathBuf> {
 /// holds it. Data that is no Clash config (no `proxies:`, `proxy-groups:`
 /// or `proxy-providers:`) is refused.
 pub fn write_config_data(data: &[u8], target: &Path) -> Result<bool, String> {
+    check_config_data(data)?;
+    if config_unchanged(data, target) {
+        return Ok(false);
+    }
+    let tmp = target.with_extension("tmp-write");
+    std::fs::write(&tmp, data).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, target).map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
+/// Whether `data` looks like a Clash config at all: UTF-8 text with
+/// `proxies:`, `proxy-groups:` or `proxy-providers:`.
+pub fn check_config_data(data: &[u8]) -> Result<(), String> {
     if data.is_empty() {
         return Err("Remote config response is empty".into());
     }
@@ -40,13 +53,12 @@ pub fn write_config_data(data: &[u8], target: &Path) -> Result<bool, String> {
             "Remote config is not a valid Clash configuration (missing proxy keys). Content preview: {preview}"
         ));
     }
-    if std::fs::read(target).is_ok_and(|existing| existing == data) {
-        return Ok(false);
-    }
-    let tmp = target.with_extension("tmp-write");
-    std::fs::write(&tmp, data).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, target).map_err(|e| e.to_string())?;
-    Ok(true)
+    Ok(())
+}
+
+/// `target` already holds `data`.
+pub fn config_unchanged(data: &[u8], target: &Path) -> bool {
+    std::fs::read(target).is_ok_and(|existing| existing == data)
 }
 
 /// A file name for an imported config: its last path component, `.yaml`
