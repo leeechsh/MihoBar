@@ -134,7 +134,7 @@ anywhere.
 | 📈 Dashboard: **Usage** | Traffic by device, inbound user, host, outbound or process over a time range, with a chart and details |
 | 🪵 Dashboard: **Logs** | MihoBar's and the core's logs together, with history; filter by source, level and type; regex search; download |
 | 📚 Dashboard: **Rules** | Rules with hits and their proxy chains, a switch for each rule, rule providers |
-| 🧩 Dashboard: **Override** | `override.yaml` laid over every profile: YAML editor, DNS form, custom rules, preview |
+| 🧩 Dashboard: **Override** | `override.yaml` laid over every profile: YAML editor, the profile's DNS and a form for every DNS key, custom rules, preview |
 | 🦶 Panel footer | MihoBar's and the core's versions: check and update both in place |
 
 📁 Data lives in `~/Library/Application Support/mihobar` (profiles in
@@ -153,7 +153,16 @@ subscription update keeps it). Edit it in the Dashboard's **Override** page
 (**Profile → Edit Override…** opens it): YAML with highlighting, a DNS form,
 custom rules (with commented examples), and a preview of what the core would
 run. **Save & Apply** checks it and reloads the core; a switch turns it off
-and on. It follows [Mihomo Party's override syntax](https://clashparty.org/docs/guide/override/yaml):
+and on.
+
+The **DNS** tab shows the profile's own DNS, and its **Custom DNS** form
+edits mihomo's DNS keys (enhanced mode, IPv6, `respect-rules`, hosts,
+nameservers, fallback, servers for proxy nodes and direct connections,
+`nameserver-policy`, the fake-IP filter and its mode). Each field starts
+empty, showing the profile's value: only what you set goes into the
+override, so later changes to the subscription's DNS still apply.
+
+The override follows [Mihomo Party's override syntax](https://clashparty.org/docs/guide/override/yaml):
 
 ```yaml
 dns:                 # mappings merge key by key
