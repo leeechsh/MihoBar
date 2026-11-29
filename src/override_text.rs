@@ -76,86 +76,212 @@ fn unquote(value: &str) -> String {
     }
 }
 
-/// The DNS form: the override's `dns:` (absent: the profile's own DNS).
-#[derive(Clone, Debug, PartialEq)]
-pub struct DnsForm {
-    pub enhanced_mode: String,
-    pub default_nameserver: Vec<String>,
-    pub nameserver: Vec<String>,
-    pub fake_ip_filter: Vec<String>,
+/// What a key of the DNS form holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// One of a few values (`choices`); empty: the profile's.
+    Choice(&'static [&'static str]),
+    /// A string (`listen`, `fake-ip-range`).
+    Text,
+    /// On or off (`true` / `false`).
+    Bool,
+    /// A list, a line an item.
+    List,
+    /// Domains to servers (`nameserver-policy`), a line `pattern = a, b`.
+    Policy,
 }
 
-impl Default for DnsForm {
-    /// What the form offers first (MihoBar's TUN fallback).
-    fn default() -> Self {
-        Self {
-            enhanced_mode: "fake-ip".into(),
-            default_nameserver: vec!["223.5.5.5".into(), "119.29.29.29".into()],
-            nameserver: vec!["https://dns.alidns.com/dns-query".into(), "https://doh.pub/dns-query".into()],
-            fake_ip_filter: vec!["*.lan".into(), "*.local".into(), "+.msftconnecttest.com".into(), "+.msftncsi.com".into()],
-        }
-    }
+/// The keys of `dns:` the form edits, in the order it writes them
+/// (mihomo's DNS page); others (`fallback-filter`) are edited as YAML.
+pub const DNS_KEYS: [(&str, Kind); 19] = [
+    ("enhanced-mode", Kind::Choice(&["fake-ip", "redir-host"])),
+    ("fake-ip-range", Kind::Text),
+    ("ipv6", Kind::Bool),
+    ("respect-rules", Kind::Bool),
+    ("use-hosts", Kind::Bool),
+    ("use-system-hosts", Kind::Bool),
+    ("prefer-h3", Kind::Bool),
+    ("listen", Kind::Text),
+    ("cache-algorithm", Kind::Choice(&["lru", "arc"])),
+    ("default-nameserver", Kind::List),
+    ("nameserver", Kind::List),
+    ("fallback", Kind::List),
+    ("proxy-server-nameserver", Kind::List),
+    ("direct-nameserver", Kind::List),
+    ("direct-nameserver-follow-policy", Kind::Bool),
+    ("nameserver-policy", Kind::Policy),
+    ("proxy-server-nameserver-policy", Kind::Policy),
+    ("fake-ip-filter-mode", Kind::Choice(&["blacklist", "whitelist", "rule"])),
+    ("fake-ip-filter", Kind::List),
+];
+
+/// The kind of a form key.
+pub fn kind_of(key: &str) -> Option<Kind> {
+    DNS_KEYS.iter().find(|(k, _)| *k == key).map(|(_, kind)| *kind)
 }
+
+/// The DNS form's values as it edits them: a key's text (a list's lines, a
+/// policy's `pattern = a, b` lines, `true` / `false`); a key not there (or
+/// empty) is the profile's.
+pub type DnsValues = std::collections::BTreeMap<String, String>;
 
 pub const DNS_NAMES: [&str; 2] = ["dns", "dns!"];
 pub const RULES_NAMES: [&str; 1] = ["+rules"];
 
-/// What the DNS form finds in `text`: `Ok(None)` no `dns:` block (the
-/// profile's DNS), `Ok(Some(form))` one the form wrote, `Err(())` one of
-/// another shape (edited in YAML).
-pub fn read_dns(text: &str) -> Result<Option<DnsForm>, ()> {
-    let Some(range) = find_block(text, &DNS_NAMES) else { return Ok(None) };
-    let mut lines = text[range].lines();
-    if key_of(lines.next().unwrap_or_default()) != Some("dns") {
-        return Err(());
-    }
-    let mut form = DnsForm { enhanced_mode: String::new(), default_nameserver: vec![], nameserver: vec![], fake_ip_filter: vec![] };
-    let mut list: Option<&mut Vec<String>> = None;
-    for line in lines {
-        if line.trim().is_empty() || line.trim_start().starts_with('#') {
+/// A `dns:` block read leniently (any indent; block or flow lists; a
+/// policy's values as a string, a flow list or a list): the form's keys it
+/// has, and the keys it has that the form does not edit.
+pub fn parse_dns_block(block: &str) -> (DnsValues, Vec<String>) {
+    let lines: Vec<&str> = block.lines().skip(1).collect();
+    let indent = |l: &str| l.len() - l.trim_start().len();
+    let content = |l: &&str| !l.trim().is_empty() && !l.trim_start().starts_with('#');
+    let Some(key_indent) = lines.iter().find(|l| content(l)).map(|l| indent(l)) else { return Default::default() };
+    let mut values = DnsValues::new();
+    let mut unknown = Vec::new();
+    let mut i = 0;
+    while i < lines.len() {
+        let line = lines[i];
+        i += 1;
+        if !content(&line) || indent(line) != key_indent {
             continue;
         }
-        if let Some(item) = line.strip_prefix("    - ") {
-            list.as_mut().ok_or(())?.push(unquote(item));
-            continue;
+        let Some((key, inline)) = line.trim().split_once(':') else { continue };
+        let (key, inline) = (key.trim().trim_matches(['\'', '"']), strip_comment(inline).trim());
+        // The lines under it.
+        let start = i;
+        while i < lines.len() && (!content(&lines[i]) || indent(lines[i]) > key_indent || (indent(lines[i]) == key_indent && lines[i].trim_start().starts_with('-'))) {
+            i += 1;
         }
-        let Some(entry) = line.strip_prefix("  ").filter(|l| !l.starts_with(' ')) else { return Err(()) };
-        let (key, value) = entry.split_once(':').ok_or(())?;
-        let value = value.trim();
-        list = None;
-        match (key.trim(), value) {
-            ("enable", "true") => {}
-            ("enhanced-mode", v) if !v.is_empty() => form.enhanced_mode = unquote(v),
-            ("fake-ip-filter-mode", "blacklist") => {}
-            ("default-nameserver", "") => list = Some(&mut form.default_nameserver),
-            ("nameserver", "") => list = Some(&mut form.nameserver),
-            ("fake-ip-filter", "") => list = Some(&mut form.fake_ip_filter),
-            _ => return Err(()),
+        let children: Vec<&str> = lines[start..i].iter().copied().filter(content).collect();
+        let Some(kind) = kind_of(key) else {
+            unknown.push(key.to_owned());
+            continue;
+        };
+        let text = match kind {
+            Kind::Choice(_) | Kind::Text | Kind::Bool => unquote(inline),
+            Kind::List => list_items(inline, &children).join("\n"),
+            Kind::Policy => {
+                let Some(inner) = children.first().map(|l| indent(l)) else { continue };
+                let mut out = Vec::new();
+                let mut j = 0;
+                while j < children.len() {
+                    let entry = children[j];
+                    j += 1;
+                    if indent(entry) != inner {
+                        continue;
+                    }
+                    // `'pattern': value`: the pattern's own colons stay.
+                    let (pattern, value) = split_key(entry.trim());
+                    let start = j;
+                    while j < children.len() && indent(children[j]) > inner {
+                        j += 1;
+                    }
+                    let servers = list_items(strip_comment(value).trim(), &children[start..j]);
+                    out.push(format!("{} = {}", unquote(pattern), servers.join(", ")));
+                }
+                out.join("\n")
+            }
+        };
+        if !text.is_empty() {
+            values.insert(key.to_owned(), text);
         }
     }
-    Ok(Some(form))
+    (values, unknown)
 }
 
-/// The `dns:` block the form writes.
-pub fn dns_block(form: &DnsForm) -> String {
-    let mut out = String::from("dns:\n  enable: true\n");
-    out.push_str(&format!("  enhanced-mode: {}\n", scalar(&form.enhanced_mode)));
-    for (key, items) in [("default-nameserver", &form.default_nameserver), ("nameserver", &form.nameserver), ("fake-ip-filter", &form.fake_ip_filter)] {
-        let items: Vec<_> = items.iter().map(|i| i.trim()).filter(|i| !i.is_empty()).collect();
-        if items.is_empty() {
-            continue;
-        }
-        if key == "fake-ip-filter" {
-            // The form's entries are domains: a profile's `rule` mode
-            // (entries such as `DOMAIN-SUFFIX,lan,real-ip`) would refuse them.
-            out.push_str("  fake-ip-filter-mode: blacklist\n");
-        }
-        out.push_str(&format!("  {key}:\n"));
-        for item in items {
-            out.push_str(&format!("    - {}\n", scalar(item)));
+/// A mapping line's key and value: the key may be quoted and hold colons
+/// (`'rule-set:cn': …`).
+fn split_key(line: &str) -> (&str, &str) {
+    if let Some(q) = line.chars().next().filter(|c| *c == '\'' || *c == '"') {
+        if let Some(end) = line[1..].find(q) {
+            let rest = &line[end + 2..];
+            return (&line[..end + 2], rest.strip_prefix(':').unwrap_or(rest));
         }
     }
-    out
+    match line.find(": ").or_else(|| line.strip_suffix(':').map(|l| l.len())) {
+        Some(at) => (&line[..at], line[at + 1..].trim_start_matches(':')),
+        None => (line, ""),
+    }
+}
+
+/// A list's items: a flow list (`[a, b]`), one value, or `- item` lines.
+fn list_items(inline: &str, children: &[&str]) -> Vec<String> {
+    if let Some(inner) = inline.strip_prefix('[').and_then(|v| v.strip_suffix(']')) {
+        return inner.split(',').map(unquote).filter(|v| !v.is_empty()).collect();
+    }
+    if !inline.is_empty() {
+        return vec![unquote(inline)];
+    }
+    children.iter().filter_map(|l| l.trim().strip_prefix('-')).map(|item| unquote(strip_comment(item))).filter(|v| !v.is_empty()).collect()
+}
+
+/// What the DNS form finds in the override: `Ok(None)` no `dns:` (the
+/// profile's DNS), `Ok(Some(values))` one of the form's keys, `Err(())` one
+/// the form cannot show (`dns!:`, `enable: false`, other keys: edited in
+/// YAML).
+pub fn read_dns(text: &str) -> Result<Option<DnsValues>, ()> {
+    let Some(range) = find_block(text, &DNS_NAMES) else { return Ok(None) };
+    let block = &text[range];
+    if key_of(block.lines().next().unwrap_or_default()) != Some("dns") {
+        return Err(());
+    }
+    let (values, unknown) = parse_dns_block(block);
+    if unknown.iter().any(|k| k != "enable") || find_enable(block).is_some_and(|on| !on) {
+        return Err(());
+    }
+    Ok(Some(values))
+}
+
+/// A block's own `enable:` (none: not written).
+fn find_enable(block: &str) -> Option<bool> {
+    block.lines().skip(1).find_map(|l| {
+        let (k, v) = l.trim().split_once(':')?;
+        (k.trim() == "enable").then(|| strip_comment(v).trim() == "true")
+    })
+}
+
+/// The `dns:` block for the form's values (none when it sets nothing: the
+/// profile's DNS as it is).
+pub fn dns_block(values: &DnsValues) -> Option<String> {
+    let mut out = String::from("dns:\n  enable: true\n");
+    let mut any = false;
+    for (key, kind) in DNS_KEYS {
+        let Some(text) = values.get(key).map(|t| t.trim()).filter(|t| !t.is_empty()) else { continue };
+        match kind {
+            Kind::Choice(_) | Kind::Text => out.push_str(&format!("  {key}: {}\n", scalar(text))),
+            Kind::Bool => out.push_str(&format!("  {key}: {}\n", if text == "true" { "true" } else { "false" })),
+            Kind::List => {
+                let items: Vec<_> = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+                if items.is_empty() {
+                    continue;
+                }
+                out.push_str(&format!("  {key}:\n"));
+                for item in items {
+                    out.push_str(&format!("    - {}\n", scalar(item)));
+                }
+            }
+            Kind::Policy => {
+                let entries: Vec<(&str, Vec<&str>)> = text
+                    .lines()
+                    .filter_map(|l| l.split_once('='))
+                    .map(|(p, servers)| (p.trim(), servers.split(',').map(str::trim).filter(|s| !s.is_empty()).collect()))
+                    .filter(|(p, servers): &(&str, Vec<&str>)| !p.is_empty() && !servers.is_empty())
+                    .collect();
+                if entries.is_empty() {
+                    continue;
+                }
+                out.push_str(&format!("  {key}:\n"));
+                for (pattern, servers) in entries {
+                    out.push_str(&format!("    '{}':\n", pattern.replace('\'', "''")));
+                    for server in servers {
+                        out.push_str(&format!("      - {}\n", scalar(server)));
+                    }
+                }
+            }
+        }
+        any = true;
+    }
+    any.then_some(out)
 }
 
 /// The rules form's lines in `+rules:` (its rules, and its comments as
@@ -195,6 +321,28 @@ pub fn rules_block(lines: &[String]) -> Option<String> {
     }))
 }
 
+/// A profile's own `dns:` block, as the profile writes it (none when it
+/// has none at the top level).
+pub fn profile_dns_block(profile: &str) -> Option<&str> {
+    find_block(profile, &["dns"]).map(|range| profile[range].trim_end())
+}
+
+/// `value` without a trailing `# comment` (one after a space, outside
+/// quotes).
+fn strip_comment(value: &str) -> &str {
+    let mut quote = None;
+    let bytes = value.as_bytes();
+    for (i, c) in value.char_indices() {
+        match (quote, c) {
+            (None, '\'' | '"') => quote = Some(c),
+            (Some(q), c) if c == q => quote = None,
+            (None, '#') if i == 0 || bytes[i - 1] == b' ' => return &value[..i],
+            _ => {}
+        }
+    }
+    value
+}
+
 /// Where a YAML error in the override is (`mihobar-runtime`'s
 /// `override.yaml: … at line 2 column 1, …`): its line and column, from 0.
 pub fn error_position(message: &str) -> Option<(u32, u32)> {
@@ -226,14 +374,26 @@ mod tests {
 
     #[test]
     fn reads_back_what_the_forms_write() {
-        let form = DnsForm::default();
-        let text = set_block(TEXT, &DNS_NAMES, Some(&dns_block(&form)));
-        assert!(text.contains("  fake-ip-filter-mode: blacklist\n  fake-ip-filter:\n"));
-        assert_eq!(read_dns(&text), Ok(Some(form)));
-        assert_eq!(read_dns("dns:\n  fake-ip-filter-mode: rule\n"), Err(()));
+        let mut values = DnsValues::new();
+        values.insert("enhanced-mode".into(), "redir-host".into());
+        values.insert("ipv6".into(), "false".into());
+        values.insert("nameserver".into(), "https://a/dns-query\n\ntls://b".into());
+        values.insert("nameserver-policy".into(), "rule-set:cn = 223.5.5.5, https://doh.pub/dns-query\n+.lan = system".into());
+        values.insert("fake-ip-filter-mode".into(), "rule".into());
+        values.insert("fake-ip-filter".into(), "DOMAIN-SUFFIX,lan,real-ip\nMATCH,fake-ip".into());
+        let block = dns_block(&values).unwrap();
+        assert!(block.contains("  nameserver-policy:\n    'rule-set:cn':\n      - 223.5.5.5\n      - https://doh.pub/dns-query\n    '+.lan':\n      - system\n"));
+        let text = set_block(TEXT, &DNS_NAMES, Some(&block));
+        let mut back = read_dns(&text).unwrap().unwrap();
+        values.insert("nameserver".into(), "https://a/dns-query\ntls://b".into());
+        assert_eq!(back, values);
+        // Nothing set: no block, the profile's DNS.
+        back.clear();
+        assert_eq!(dns_block(&back), None);
         assert_eq!(read_dns("sniffer: {}\n"), Ok(None));
         assert_eq!(read_dns("dns!:\n  enable: false\n"), Err(()));
-        assert_eq!(read_dns("dns:\n  nameserver-policy:\n    a: b\n"), Err(()));
+        assert_eq!(read_dns("dns:\n  enable: false\n"), Err(()));
+        assert_eq!(read_dns("dns:\n  fallback-filter:\n    geoip: true\n"), Err(()));
         let rules = vec!["# mine".to_owned(), "DOMAIN,a.com,DIRECT".to_owned(), "DOMAIN-KEYWORD,x #y,PROXY".to_owned()];
         let text = set_block(TEXT, &RULES_NAMES, rules_block(&rules).as_deref());
         assert!(text.contains("+rules:\n  # mine\n  - DOMAIN,a.com,DIRECT\n"));
@@ -251,6 +411,24 @@ mod tests {
         assert_eq!(error_position(e), Some((1, 0)));
         assert_eq!(error_position("override.yaml: `+rules` needs a list (rules)"), None);
         assert_eq!(error_position("profile: x at line 3 column 2"), None);
+    }
+
+    #[test]
+    fn reads_a_profiles_dns() {
+        let profile = "mixed-port: 7890\ndns:\n    enable: true\n    enhanced-mode: fake-ip # mode\n    fake-ip-filter-mode: rule\n    fake-ip-filter:\n      - 'DOMAIN-SUFFIX,lan,real-ip'\n    default-nameserver: [223.5.5.5, '119.29.29.29']\n    nameserver:\n    - https://a/dns-query\n    - tls://b # second\n    respect-rules: true\n    nameserver-policy:\n      'rule-set:cn': [1.1.1.1, tls://c]\n      '+.lan':\n        - system\n      geosite:private: 10.0.0.1\n    fallback-filter:\n      geoip: true\nrules: []\n";
+        let block = profile_dns_block(profile).unwrap();
+        assert!(block.starts_with("dns:\n") && block.ends_with("geoip: true"));
+        let (values, unknown) = parse_dns_block(block);
+        let get = |k: &str| values.get(k).map(String::as_str);
+        assert_eq!(get("enhanced-mode"), Some("fake-ip"));
+        assert_eq!(get("default-nameserver"), Some("223.5.5.5\n119.29.29.29"));
+        assert_eq!(get("nameserver"), Some("https://a/dns-query\ntls://b"));
+        assert_eq!(get("fake-ip-filter-mode"), Some("rule"));
+        assert_eq!(get("fake-ip-filter"), Some("DOMAIN-SUFFIX,lan,real-ip"));
+        assert_eq!(get("respect-rules"), Some("true"));
+        assert_eq!(get("nameserver-policy"), Some("rule-set:cn = 1.1.1.1, tls://c\n+.lan = system\ngeosite:private = 10.0.0.1"));
+        assert_eq!(unknown, ["enable", "fallback-filter"]);
+        assert_eq!(profile_dns_block("mixed-port: 1\n"), None);
     }
 
     #[test]

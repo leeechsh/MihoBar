@@ -11,7 +11,7 @@ use nsh_core::element::input;
 use nsh_core::prelude::*;
 
 use crate::model::Model;
-use crate::override_text::{self as ot, DnsForm};
+use crate::override_text::{self as ot, DnsValues, Kind};
 use crate::style::z;
 use crate::ui_zconns::{segment, segments};
 
@@ -63,15 +63,17 @@ struct State {
     enabled: Signal<bool>,
     preview: Signal<Preview>,
     dns_mode: Signal<DnsMode>,
-    dns_enhanced: Signal<String>,
-    dns_default: Signal<String>,
-    dns_servers: Signal<String>,
-    dns_filter: Signal<String>,
+    /// The DNS form's values (a key not there: the profile's).
+    dns: Signal<DnsValues>,
     rules: Signal<String>,
     /// The rules editor's copy, set only as the form reads the YAML (as
     /// `shown` is the YAML editor's).
     rules_shown: Signal<String>,
     rules_custom: Signal<bool>,
+    /// The selected profile's own `dns:` block (none: it has none), and
+    /// the form's keys in it (the fields' hints).
+    profile_dns: Signal<Option<String>>,
+    profile_values: Signal<DnsValues>,
 }
 
 impl State {
@@ -86,11 +88,11 @@ impl State {
         match ot::read_dns(&text) {
             Ok(None) => {
                 self.dns_mode.set(DnsMode::Profile);
-                self.fill_dns(&DnsForm::default());
+                self.dns.set(DnsValues::new());
             }
-            Ok(Some(form)) => {
+            Ok(Some(values)) => {
                 self.dns_mode.set(DnsMode::Form);
-                self.fill_dns(&form);
+                self.dns.set(values);
             }
             Err(()) => self.dns_mode.set(DnsMode::Custom),
         }
@@ -107,33 +109,34 @@ impl State {
         }
     }
 
+    /// A DNS key's value in the form ("": the profile's).
+    fn dns_value(&self, key: &str) -> String {
+        self.dns.with(|v| v.get(key).cloned().unwrap_or_default())
+    }
+
+    /// Sets a DNS key ("": back to the profile's) and writes the form.
+    fn set_dns(&self, key: &str, value: String) {
+        self.dns.update(|v| {
+            if value.is_empty() {
+                v.remove(key);
+            } else {
+                v.insert(key.to_owned(), value);
+            }
+        });
+        self.write_dns();
+    }
+
     fn set_rules(&self, rules: String) {
         self.rules.set(rules.clone());
         self.rules_shown.set(rules);
-    }
-
-    fn fill_dns(&self, form: &DnsForm) {
-        self.dns_enhanced.set(form.enhanced_mode.clone());
-        self.dns_default.set(form.default_nameserver.join("\n"));
-        self.dns_servers.set(form.nameserver.join("\n"));
-        self.dns_filter.set(form.fake_ip_filter.join("\n"));
-    }
-
-    fn dns_form(&self) -> DnsForm {
-        let lines = |s: Signal<String>| s.get_untracked().lines().map(|l| l.trim().to_owned()).filter(|l| !l.is_empty()).collect();
-        DnsForm {
-            enhanced_mode: self.dns_enhanced.get_untracked(),
-            default_nameserver: lines(self.dns_default),
-            nameserver: lines(self.dns_servers),
-            fake_ip_filter: lines(self.dns_filter),
-        }
     }
 
     /// The DNS form's state, written into the YAML.
     fn write_dns(&self) {
         let block = match self.dns_mode.get_untracked() {
             DnsMode::Profile => None,
-            DnsMode::Form => Some(ot::dns_block(&self.dns_form())),
+            // Nothing set: the profile's DNS, no block.
+            DnsMode::Form => self.dns.with(ot::dns_block),
             DnsMode::Custom => return,
         };
         self.text.update(|t| *t = ot::set_block(t, &ot::DNS_NAMES, block.as_deref()));
@@ -151,6 +154,10 @@ impl State {
 pub fn override_page(m: Model) -> impl IntoElement {
     m.reread_settings();
     let saved = std::fs::read_to_string(m.override_file()).unwrap_or_default();
+    let profile_dns = m
+        .selected_config_path()
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .and_then(|text| ot::profile_dns_block(&text).map(str::to_owned));
     let state = State {
         tab: signal(Tab::Yaml),
         text: signal(saved.clone()),
@@ -161,13 +168,12 @@ pub fn override_page(m: Model) -> impl IntoElement {
         enabled: signal(m.settings.with_untracked(|s| s.override_enabled)),
         preview: signal(Preview::Loading),
         dns_mode: signal(DnsMode::Profile),
-        dns_enhanced: signal(String::new()),
-        dns_default: signal(String::new()),
-        dns_servers: signal(String::new()),
-        dns_filter: signal(String::new()),
+        dns: signal(DnsValues::new()),
         rules: signal(String::new()),
         rules_shown: signal(String::new()),
         rules_custom: signal(false),
+        profile_dns: signal(profile_dns.clone()),
+        profile_values: signal(profile_dns.as_deref().map(|b| ot::parse_dns_block(b).0).unwrap_or_default()),
     };
     state.load_forms(&m.tr("z.override.rules.examples"));
     // The window keeps this page while it has edits not saved.
@@ -185,6 +191,7 @@ pub fn override_page(m: Model) -> impl IntoElement {
         .pt(px(30.0))
         .child(controls(m.clone(), state))
         .child(status_line(m.clone(), state))
+        .child(off_banner(m.clone(), state))
         .child(
             view()
                 .flex_1()
@@ -289,6 +296,26 @@ fn controls(m: Model, state: State) -> impl IntoElement {
         }, true, idle, move || save(save_m.clone(), state)))
 }
 
+/// While the override is off: what is saved does not apply, and a way to
+/// turn it on.
+fn off_banner(m: Model, state: State) -> impl IntoElement {
+    when(move || !state.enabled.get(), move || {
+        let (text_m, button_m, press_m) = (m.clone(), m.clone(), m.clone());
+        view()
+            .flex_row()
+            .items_center()
+            .gap(px(10.0))
+            .mx(px(12.0))
+            .mb(px(8.0))
+            .px(px(12.0))
+            .py(px(8.0))
+            .rounded(px(10.0))
+            .bg(z::warning().opacity(0.14))
+            .child(text(move || text_m.tr("z.override.off_banner")).flex_1().text_size(px(12.0)).text_color(z::text(0.8)))
+            .child(button(move || button_m.tr("z.override.turn_on"), false, move || state.status.get() != Status::Working, move || toggle_enabled(press_m.clone(), state)))
+    })
+}
+
 /// The last outcome (or the draft unsaved) and its notes.
 fn status_line(m: Model, state: State) -> impl IntoElement {
     let text_m = m.clone();
@@ -380,23 +407,103 @@ fn yaml_tab(m: Model, state: State) -> impl IntoElement {
         .child(yaml_editor(move || state.shown.get(), false, move || error_marks(state), move |v| state.text.set(v)))
 }
 
-fn field(label: String, value: Signal<String>, on_change: impl Fn() + 'static) -> impl IntoElement {
+/// A list field of the DNS form (`key`): a line an item, a few lines high;
+/// empty, it shows what the profile has.
+fn list_field(m: &Model, state: State, key: &'static str) -> impl IntoElement {
     view()
         .flex_1()
         .min_w(px(0.0))
+        .gap(px(4.0))
+        // In a column: the label, its key under it (no room beside it).
+        .child(text(m.tr(&format!("z.override.dns.k.{key}"))).text_size(px(12.0)).font_weight(FontWeight::MEDIUM).text_color(z::text(0.8)))
+        .child(text(key).font_family("Menlo").text_size(px(11.0)).text_color(z::text(0.45)))
+        // A fixed height (the input fills a box; it does not take one).
+        .child(
+            view().h(px(104.0)).child(
+                code_input(move || state.dns_value(key), move |v| state.set_dns(key, v.to_owned()))
+                    .placeholder(keep_hint(m, state, key, true)),
+            ),
+        )
+}
+
+/// A key's label: what it does, and its YAML name.
+fn field_label(m: &Model, key: &'static str) -> impl IntoElement {
+    view()
+        .flex_row()
+        .items_center()
         .gap(px(6.0))
-        .child(text(label).text_size(px(12.0)).font_weight(FontWeight::MEDIUM).text_color(z::text(0.75)))
-        .child(code_input(move || value.get(), move |v| {
-            value.set(v.to_owned());
-            on_change();
-        }))
+        .child(text(m.tr(&format!("z.override.dns.k.{key}"))).text_size(px(12.0)).font_weight(FontWeight::MEDIUM).text_color(z::text(0.8)))
+        .child(text(key).font_family("Menlo").text_size(px(11.0)).text_color(z::text(0.45)))
+}
+
+/// What an empty field means: the profile's value (shown), or none.
+fn keep_hint(m: &Model, state: State, key: &str, lines: bool) -> String {
+    let value = state.profile_values.with(|v| v.get(key).cloned());
+    match value {
+        Some(v) if lines => format!("{}\n{}", m.tr("z.override.dns.keep"), v),
+        Some(v) => format!("{} {}", m.tr("z.override.dns.keep"), v.replace('\n', ", ")),
+        None => m.tr("z.override.dns.keep_none"),
+    }
+}
+
+/// A one-line text field (`listen`, `fake-ip-range`).
+fn text_row(m: &Model, state: State, key: &'static str) -> impl IntoElement {
+    row(m, key).child(
+        input()
+            .w(px(260.0))
+            .h(px(28.0))
+            .px(px(8.0))
+            .rounded(px(7.0))
+            .bg(z::base200(1.0))
+            .border_1()
+            .border_color(z::base300(0.6))
+            .font_family("Menlo")
+            .text_size(px(12.0))
+            .text_color(z::text(1.0))
+            .auto_correct(false)
+            .value(move || state.dns_value(key))
+            .on_change(move |v: &str| state.set_dns(key, v.trim().to_owned()))
+            .placeholder(keep_hint(m, state, key, false)),
+    )
+}
+
+/// A row: the key's label, then its control.
+fn row(m: &Model, key: &'static str) -> View {
+    view().flex_row().items_center().gap(px(12.0)).min_h(px(32.0)).child(view().w(px(380.0)).child(field_label(m, key)))
+}
+
+/// One of a key's values, or the profile's (the first segment, naming it).
+fn choice_row(m: &Model, state: State, key: &'static str) -> impl IntoElement {
+    let options: Vec<(String, String)> = match ot::kind_of(key) {
+        Some(Kind::Choice(values)) => values.iter().map(|v| (v.to_string(), v.to_string())).collect(),
+        _ => vec![("true".into(), m.tr("z.override.dns.on")), ("false".into(), m.tr("z.override.dns.off"))],
+    };
+    let profile = state.profile_values.with(|v| v.get(key).cloned());
+    let keep = match profile {
+        Some(v) => {
+            let shown = options.iter().find(|(o, _)| *o == v).map_or(v.clone(), |(_, l)| l.clone());
+            format!("{} ({shown})", m.tr("z.override.dns.keep_short"))
+        }
+        None => m.tr("z.override.dns.keep_short"),
+    };
+    let mut segs = vec![segment(move || keep.clone(), move || state.dns_value(key).is_empty(), move || state.set_dns(key, String::new())).into_element()];
+    for (value, label) in options {
+        let v = value.clone();
+        segs.push(segment(move || label.clone(), move || state.dns_value(key) == v, move || state.set_dns(key, value.clone())).into_element());
+    }
+    row(m, key).child(segments(segs))
+}
+
+fn section(title: String) -> impl IntoElement {
+    text(title).text_size(px(13.0)).font_weight(FontWeight::SEMIBOLD).text_color(z::text(0.9)).pt(px(6.0))
 }
 
 fn dns_tab(m: Model, state: State) -> impl IntoElement {
     let mode_seg = |m: &Model, mode: DnsMode, key: &'static str| {
         let m = m.clone();
         segment(move || m.tr(key), move || state.dns_mode.get() == mode, move || {
-            if state.dns_mode.get_untracked() == DnsMode::Custom {
+            let current = state.dns_mode.get_untracked();
+            if current == DnsMode::Custom || current == mode {
                 return;
             }
             state.dns_mode.set(mode);
@@ -404,14 +511,7 @@ fn dns_tab(m: Model, state: State) -> impl IntoElement {
         })
         .into_element()
     };
-    let enhanced_seg = move |value: &'static str| {
-        segment(move || value.to_owned(), move || state.dns_enhanced.get() == value, move || {
-            state.dns_enhanced.set(value.to_owned());
-            state.write_dns();
-        })
-        .into_element()
-    };
-    let (custom_m, form_m, hint_m) = (m.clone(), m.clone(), m.clone());
+    let (custom_m, form_m, hint_m, profile_m) = (m.clone(), m.clone(), m.clone(), m.clone());
     view()
         .flex_1()
         .gap(px(10.0))
@@ -431,37 +531,69 @@ fn dns_tab(m: Model, state: State) -> impl IntoElement {
                 .text_size(px(12.0))
                 .text_color(z::text(0.6))),
         )
+        .child(when(move || state.dns_mode.get() == DnsMode::Profile, move || {
+            let m = profile_m.clone();
+            // What the profile has, as it writes it.
+            match state.profile_dns.get() {
+                Some(block) => view()
+                    .flex_1()
+                    .gap(px(6.0))
+                    .child(hint(m.tr("z.override.dns.profile_shows")))
+                    .child(yaml_editor(move || block.clone(), true, Vec::new, |_| {}))
+                    .into_element(),
+                None => hint(m.tr("z.override.dns.profile_none")).into_element(),
+            }
+        }))
         .child(when(move || state.dns_mode.get() == DnsMode::Custom, move || {
             let m = custom_m.clone();
             view().flex_row().child(button(move || m.tr("z.override.use_form"), false, || true, move || {
                 state.dns_mode.set(DnsMode::Form);
-                state.fill_dns(&DnsForm::default());
+                state.dns.set(DnsValues::new());
                 state.write_dns();
             }))
         }))
-        .child(when(move || state.dns_mode.get() == DnsMode::Form, move || {
-            let m = form_m.clone();
-            view()
-                .flex_1()
-                .gap(px(10.0))
-                .child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(10.0))
-                        .child(text(m.tr("z.override.dns.mode")).text_size(px(12.0)).font_weight(FontWeight::MEDIUM).text_color(z::text(0.75)))
-                        .child(segments(vec![enhanced_seg("fake-ip"), enhanced_seg("redir-host")])),
-                )
-                .child(
-                    view()
-                        .flex_1()
-                        .flex_row()
-                        .gap(px(10.0))
-                        .child(field(m.tr("z.override.dns.default_nameserver"), state.dns_default, move || state.write_dns()))
-                        .child(field(m.tr("z.override.dns.nameserver"), state.dns_servers, move || state.write_dns()))
-                        .child(field(m.tr("z.override.dns.fake_ip_filter"), state.dns_filter, move || state.write_dns())),
-                )
-        }))
+        .child(when(move || state.dns_mode.get() == DnsMode::Form, move || dns_form(form_m.clone(), state)))
+}
+
+/// The custom DNS form: every key mihomo's DNS has but `fallback-filter`,
+/// each empty (the profile's) until set.
+fn dns_form(m: Model, state: State) -> impl IntoElement {
+    let respect_m = m.clone();
+    // `respect-rules` needs `proxy-server-nameserver` (mihomo's DNS page).
+    let respect_warning = move || {
+        let on = state.dns_value("respect-rules") == "true" || (state.dns_value("respect-rules").is_empty() && state.profile_values.with(|v| v.get("respect-rules").is_some_and(|r| r == "true")));
+        let has = !state.dns_value("proxy-server-nameserver").is_empty() || state.profile_values.with(|v| v.contains_key("proxy-server-nameserver"));
+        on && !has
+    };
+    scroll().flex_1().child(
+        view()
+            .gap(px(8.0))
+            .pb(px(12.0))
+            .child(hint(m.tr("z.override.dns.empty_keeps")))
+            .child(section(m.tr("z.override.dns.sec.basic")))
+            .child(choice_row(&m, state, "enhanced-mode"))
+            .child(text_row(&m, state, "fake-ip-range"))
+            .child(choice_row(&m, state, "ipv6"))
+            .child(choice_row(&m, state, "respect-rules"))
+            .child(when(respect_warning, move || text(respect_m.tr("z.override.dns.respect_warn")).text_size(px(12.0)).text_color(z::warning())))
+            .child(choice_row(&m, state, "use-hosts"))
+            .child(choice_row(&m, state, "use-system-hosts"))
+            .child(choice_row(&m, state, "prefer-h3"))
+            .child(choice_row(&m, state, "cache-algorithm"))
+            .child(text_row(&m, state, "listen"))
+            .child(section(m.tr("z.override.dns.sec.upstream")))
+            .child(view().flex_row().gap(px(10.0)).child(list_field(&m, state, "default-nameserver")).child(list_field(&m, state, "nameserver")).child(list_field(&m, state, "fallback")))
+            .child(view().flex_row().gap(px(10.0)).child(list_field(&m, state, "proxy-server-nameserver")).child(list_field(&m, state, "direct-nameserver")))
+            .child(choice_row(&m, state, "direct-nameserver-follow-policy"))
+            .child(section(m.tr("z.override.dns.sec.policy")))
+            .child(hint(m.tr("z.override.dns.policy_hint")))
+            .child(view().flex_row().gap(px(10.0)).child(list_field(&m, state, "nameserver-policy")).child(list_field(&m, state, "proxy-server-nameserver-policy")))
+            .child(section(m.tr("z.override.dns.sec.fakeip")))
+            .child(choice_row(&m, state, "fake-ip-filter-mode"))
+            .child(hint(m.tr("z.override.dns.filter_hint")))
+            .child(view().flex_row().child(list_field(&m, state, "fake-ip-filter")))
+            .child(hint(m.tr("z.override.dns.yaml_only"))),
+    )
 }
 
 fn rules_tab(m: Model, state: State) -> impl IntoElement {

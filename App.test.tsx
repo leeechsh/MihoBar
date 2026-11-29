@@ -334,7 +334,9 @@ test("edits, saves and switches the override in the dashboard", async () => {
   await app.press("覆写");
   await app.waitFor("启用覆写");
   await app.press("DNS");
-  await app.press("覆盖");
+  await app.press("自定义 DNS");
+  // A field set: the form writes it (an empty form writes nothing).
+  await app.press("redir-host");
   // The status line: the outcome, then its notes.
   const says = (part, timeout = 20000) => app.waitUntil(() => app.texts().some((t) => t.includes(part)), { timeout });
   await says("有未保存的修改", 5000);
@@ -360,8 +362,9 @@ test("the Dashboard button keeps unsaved override edits", async () => {
   // An unsaved edit, whichever DNS an earlier test saved.
   const unsaved = () => app.texts().some((t) => t.includes("有未保存的修改"));
   await app.press("DNS");
-  await app.press("覆盖");
-  if (!unsaved()) await app.press("使用订阅的 DNS");
+  await app.press("自定义 DNS");
+  await app.press("redir-host");
+  if (!unsaved()) await app.press("fake-ip");
   await app.waitUntil(unsaved, { timeout: 5000 });
   await app.press("仪表盘");
   expect(app.texts()).toContain("启用覆写");
