@@ -993,6 +993,15 @@ impl Model {
             for tx in waiting {
                 let _ = tx.send(Err(m.tr("z.override.panel_gone")));
             }
+            // The panel's process is gone (quit, updated and restarted,
+            // ended): this window has no panel to serve. Ends with it, as
+            // when its window closes (the exit a second later stands in
+            // for a quit NSH may not handle; see `advanced_app`).
+            nsh_core::element::desktop::quit();
+            std::thread::spawn(|| {
+                std::thread::sleep(Duration::from_secs(1));
+                std::process::exit(0);
+            });
         });
     }
 
@@ -1885,6 +1894,18 @@ impl Model {
     }
 
     /// Stops the core and quits.
+    /// What must not outlive this process however it ends (the engine
+    /// stopping: a quit, and an update's restart, which skips the quit
+    /// request and so `quit`): the advanced window's process, the usage not
+    /// written yet, the core (asked to stop). Quick: the engine waits 200 ms.
+    pub fn cleanup_on_exit(&self) {
+        self.close_advanced_process();
+        if let Some(usage) = self.services.usage.borrow_mut().as_mut() {
+            usage.flush(crate::format::now_secs());
+        }
+        self.services.core.signal_stop();
+    }
+
     pub async fn quit(&self) {
         // Leaves a trace of every quit (a menu press, ⌘Q, logout).
         self.log_app("info", format!("MihoBar quitting (pid {})", std::process::id()));

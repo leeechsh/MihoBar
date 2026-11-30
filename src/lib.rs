@@ -302,6 +302,16 @@ fn panel_app() -> impl IntoElement {
             crate::model::run_root(async move { m.quit().await });
         });
     }
+    // However the engine stops: an update's restart quits without the quit
+    // request above (NSH's `restart` ends the run directly), and would
+    // leave the advanced window's process and the core running.
+    {
+        let m = m.clone();
+        nsh_core::element::desktop::on_app_quit(move || {
+            m.cleanup_on_exit();
+            async {}
+        });
+    }
 
     // The popover attached beside the panel (a group's nodes, the
     // configs, the forms): it takes the focus for its text fields; the

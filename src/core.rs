@@ -397,6 +397,18 @@ impl CoreProcess {
         wait_for(&exited, Duration::from_secs(1));
     }
 
+    /// Asks the core to stop without waiting (the app ending: the engine
+    /// gives its quit work 200 ms). One still there is stopped by the next
+    /// start's `stop_stale_core`.
+    pub fn signal_stop(&self) {
+        let slot = self.running.lock().unwrap();
+        let Some(r) = slot.as_ref() else { return };
+        r.intentional.store(true, Ordering::SeqCst);
+        if !r.exited.load(Ordering::SeqCst) {
+            unsafe { libc::kill(r.pid as i32, libc::SIGTERM) };
+        }
+    }
+
     pub fn restart(&self, config: &Path, controller: &str) -> Result<u32, CoreError> {
         self.stop();
         self.start(config, controller)
