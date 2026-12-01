@@ -109,7 +109,8 @@ anywhere.
 > - Let only one mihomo / Clash client control the system proxy at a time.
 > - The first time you turn on **System Proxy** or **TUN Mode**, macOS asks
 >   for an administrator password: MihoBar installs its helper, or gives the
->   core the permission TUN needs.
+>   core the permission TUN needs. Turning on **Leak Protection** may ask
+>   once more, to update a helper installed by an older version.
 > - After an in-app update, macOS may ask again for permissions such as
 >   location (used only by Wi-Fi profile switching), because the app is
 >   signed ad hoc.
@@ -197,13 +198,19 @@ internet unless it goes through mihomo:
 - **Allow Local Network** (on by default) keeps the router, printers and
   AirPlay reachable.
 
+While the internet is blocked, the panel says so, with **Start Core** and
+**Pause 5 min**.
+
 It is a macOS firewall (pf) anchor, `com.apple/250.MihoBarKillSwitch`, loaded
 by MihoBar's helper: on the physical interfaces only root's connections (the
 core runs setuid root), the local network and DHCP get out, while apps reach
 the internet through mihomo's TUN or proxy ports. A Wi‑Fi that asks you to
 sign in on a web page needs **Pause 5 min** in the panel first. System
 services running as root, Tailscale among them, are not blocked, and other
-VPNs (a Tailscale exit node) bypass mihomo. To lift it without MihoBar:
+VPNs (a Tailscale exit node) bypass mihomo. The helper keeps its state in
+`/Library/Application Support/MihoBar` (root's). Only **Always** installs a
+launch daemon, `dev.mihobar.killswitch`, to load the rules at boot; both go
+once leak protection is off. To lift it without MihoBar:
 
 ```bash
 sudo pfctl -a com.apple/250.MihoBarKillSwitch -F all
@@ -291,7 +298,7 @@ carries the release notes (Markdown; keep `#` headings with
 `--cleanup=verbatim`):
 
 ```bash
-git tag -a v0.2.9 --cleanup=verbatim -F notes.md && git push origin v0.2.9
+git tag -a v0.2.12 --cleanup=verbatim -F notes.md && git push origin v0.2.12
 ```
 
 Running the workflow by hand replaces the `alpha` pre-release instead.
