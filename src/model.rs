@@ -419,6 +419,8 @@ pub struct Model {
     pub tun_syncing: Signal<bool>,
     /// What to turn on again after the next start: (system proxy, TUN).
     pub pending_recovery: Signal<(bool, bool)>,
+    /// A retry of `pending_recovery` is under way.
+    pub(crate) recovery_retrying: Signal<bool>,
     pub exceptions_draft: Signal<Vec<String>>,
     pub exceptions_saved: Signal<Vec<String>>,
     pub new_exception: Signal<String>,
@@ -575,6 +577,7 @@ impl Model {
             system_proxy_hint: signal(None),
             tun_syncing: signal(false),
             pending_recovery: signal((false, false)),
+            recovery_retrying: signal(false),
             exceptions_draft: signal(Vec::new()),
             exceptions_saved: signal(Vec::new()),
             new_exception: signal(String::new()),
@@ -686,28 +689,23 @@ impl Model {
             });
         }
 
-        // What a tab shows is read again as it opens (ClashBar's
-        // `refreshForActivatedTab`).
+        // What the panel shows is read again as it opens, as its tab
+        // changes and after a wake (ClashBar's `refreshForActivatedTab`):
+        // the core's config (TUN, mode, ports) and the system proxy for
+        // every tab, the groups for the node tab. A pinned panel stays
+        // open, so the wake is what reads it again then.
         {
             let m = model.clone();
             effect(move || {
                 let active = m.panel_visible.get() && m.is_live();
                 let tab = m.tab.get();
+                wake_count();
                 if !active {
                     return;
                 }
                 untracked(|| {
                     let m = m.clone();
-                    run_root(async move {
-                        match tab {
-                            RootTab::Proxy => {
-                                m.refresh_proxy_groups().await;
-                            }
-                            RootTab::System => {
-                                m.refresh_from_api().await;
-                            }
-                        }
-                    });
+                    run_root(async move { m.resync_panel(tab == RootTab::Proxy).await });
                 });
             });
         }
@@ -1796,7 +1794,14 @@ impl Model {
         }
         self.apply_settings_overlay(if auto_test_latencies { "start-overlay" } else { "restart-overlay" }).await;
         self.restore_core_features().await;
-        self.refresh_proxy_groups().await;
+        // Right after a start (a wake especially) the groups can be slow
+        // to answer: a few tries.
+        for _ in 0..5 {
+            if self.refresh_proxy_groups().await || !self.is_running_untracked() {
+                break;
+            }
+            timer(Duration::from_secs(1)).await;
+        }
         let path = path.display().to_string();
         self.settings.update(|s| s.last_successful_config_path = Some(path));
         self.startup_error.set(None);

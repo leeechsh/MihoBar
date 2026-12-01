@@ -86,6 +86,7 @@ impl Model {
         .await;
         match result {
             Ok(display) => {
+                self.pending_recovery.update(|r| r.0 = false);
                 self.system_proxy_enabled.set(enabled);
                 self.system_proxy_display.set(display);
                 let state = self.tr_args(if enabled { "log.system_proxy.enabled" } else { "log.system_proxy.disabled" }, &[]);
@@ -320,6 +321,8 @@ impl Model {
                         c.tun_enabled = enabled;
                     }
                 });
+                // The user's choice: no retry turns it back on.
+                self.pending_recovery.update(|r| r.1 = false);
                 let state = self.tr_args(if enabled { "log.tun.enabled" } else { "log.tun.disabled" }, &[]);
                 self.log_app("info", self.tr_args("log.tun.toggled", &[&state]));
             }
@@ -480,6 +483,60 @@ impl Model {
             }
         }
         self.pending_recovery.set(remaining);
+        if remaining.0 || remaining.1 {
+            self.retry_core_features();
+        }
+    }
+
+    /// What `restore_core_features` could not turn back on (the network not
+    /// ready yet after a wake, say) is tried again a few times, further
+    /// apart each time; a toggle of the user's, a stop or a restart ends it.
+    fn retry_core_features(&self) {
+        if self.recovery_retrying.get_untracked() {
+            return;
+        }
+        self.recovery_retrying.set(true);
+        let m = self.clone();
+        crate::model::run_root(async move {
+            for secs in [2, 5, 10, 20, 30] {
+                timer(Duration::from_secs(secs)).await;
+                let (proxy, tun) = m.pending_recovery.get_untracked();
+                if !(proxy || tun) || !m.is_running_untracked() {
+                    break;
+                }
+                if m.action.get_untracked() != crate::model::CoreAction::Idle {
+                    continue;
+                }
+                // (Its own call for a retry returns: this one is running.)
+                m.restore_core_features().await;
+                if m.pending_recovery.get_untracked() == (false, false) {
+                    break;
+                }
+            }
+            m.recovery_retrying.set(false);
+        });
+    }
+
+    /// The panel opens, changes tab or the Mac wakes: what it shows is read
+    /// again (the core's config with TUN, the system proxy, the node tab's
+    /// groups) and what a restart could not turn back on is tried again.
+    pub(crate) async fn resync_panel(&self, groups: bool) {
+        if self.action.get_untracked() != crate::model::CoreAction::Idle {
+            return;
+        }
+        if !self.tun_syncing.get_untracked() {
+            self.refresh_from_api().await;
+        }
+        if !self.proxy_syncing.get_untracked() {
+            self.refresh_system_proxy_status().await;
+        }
+        if groups {
+            self.refresh_proxy_groups().await;
+        }
+        let (proxy, tun) = self.pending_recovery.get_untracked();
+        if (proxy || tun) && !self.recovery_retrying.get_untracked() && self.is_running_untracked() {
+            self.restore_core_features().await;
+        }
     }
 
     /// At quit: notes whether the system proxy was on and turns it off,
