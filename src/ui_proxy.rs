@@ -137,7 +137,9 @@ pub fn proxy_tab(m: Model, win: WindowRef) -> impl IntoElement {
                 ))
                 .child(quick_rows(m.clone(), win.clone()))
                 // A failed switch (TUN, the system proxy) says why here.
-                .child(crate::ui_settings::feedback_banner(m.clone())),
+                .child(crate::ui_settings::feedback_banner(m.clone()))
+                // The kill switch blocking the internet: why, and the way out.
+                .child(crate::ui_settings::kill_switch_banner(m.clone())),
         )
         .child(when(
             {

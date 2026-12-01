@@ -1,7 +1,8 @@
 //! MihoBar's privileged helper (after the design of ClashBar's
 //! `ProxyHelper`): a launchd daemon, run as root, that sets the macOS system proxy for the
-//! app over XPC. Only `dev.mihobar.app` may connect.
+//! app over XPC, and its kill switch (`killswitch`). Only `dev.mihobar.app` may connect.
 
+mod killswitch;
 mod protocol;
 mod proxy;
 mod xpc;
@@ -36,6 +37,19 @@ fn handle(request: &xpc::Object, reply: &xpc::Object) {
             let list: Vec<String> = raw.lines().map(str::to_owned).collect();
             proxy::set_exceptions(&list)
         }
+        Some(op::CAPABILITIES) => {
+            reply.set_string(key::CAPABILITIES, protocol::capability::KILLSWITCH);
+            Ok(())
+        }
+        Some(op::KILLSWITCH_ENABLE) => {
+            let settings = killswitch::Settings { allow_lan: request.bool(key::ALLOW_LAN), persist: request.bool(key::PERSIST) };
+            killswitch::enable(settings, protocol::INSTALLED_HELPER_PATH).map(|ifs| reply.set_string(key::INTERFACES, &ifs.join(" ")))
+        }
+        Some(op::KILLSWITCH_DISABLE) => killswitch::disable(),
+        Some(op::KILLSWITCH_STATUS) => killswitch::status().map(|(active, rules)| {
+            reply.set_bool(key::ACTIVE, active);
+            reply.set_string(key::RULES, &rules);
+        }),
         other => Err(format!("Unknown request: {}", other.unwrap_or("-"))),
     };
     match result {
@@ -52,6 +66,13 @@ fn main() {
     match args.next().as_deref() {
         Some("--version") => println!("{}", protocol::HELPER_VERSION),
         Some("--print-plist") => print!("{}", protocol::launchd_plist()),
+        // The kill switch's boot daemon (only while "always" is chosen).
+        Some("--restore-killswitch") => {
+            if let Err(e) = killswitch::restore(protocol::INSTALLED_HELPER_PATH) {
+                eprintln!("mihobar kill switch: {e}");
+                std::process::exit(1);
+            }
+        }
         _ => xpc::listen_mach_service(protocol::MACH_SERVICE_NAME, protocol::ALLOWED_CLIENT_REQUIREMENT, handle),
     }
 }
@@ -77,6 +98,9 @@ mod tests {
         assert!(state.bool(key::OK));
         let exceptions = client.send(&request(op::GET_EXCEPTIONS)).unwrap();
         assert!(exceptions.bool(key::OK));
+        let caps = client.send(&request(op::CAPABILITIES)).unwrap();
+        assert!(caps.bool(key::OK));
+        assert_eq!(caps.string(key::CAPABILITIES).as_deref(), Some(protocol::capability::KILLSWITCH));
         let unknown = client.send(&request("nope")).unwrap();
         assert!(!unknown.bool(key::OK));
         assert_eq!(unknown.string(key::ERROR).as_deref(), Some("Unknown request: nope"));

@@ -617,5 +617,18 @@
 "z.override.dns.respect_warn": "respect-rules needs servers for proxy nodes' names (proxy-server-nameserver).",
 "z.override.dns.policy_hint": "A line a rule: a domain (+.example.com), geosite:… or rule-set:…, then = and its servers, comma-separated: rule-set:cn = 223.5.5.5, https://doh.pub/dns-query",
 "z.override.dns.filter_hint": "blacklist / whitelist: domains (*.lan, +.local, geosite:…, rule-set:…). rule: rules ending in fake-ip or real-ip (DOMAIN-SUFFIX,lan,real-ip; MATCH,fake-ip).",
-"z.override.dns.yaml_only": "fallback-filter and other DNS keys: edit them in YAML."
+"z.override.dns.yaml_only": "fallback-filter and other DNS keys: edit them in YAML.",
+"ui.killswitch.title": "Leak Protection",
+"ui.killswitch.off": "Off",
+"ui.killswitch.on_exit": "On Crash",
+"ui.killswitch.always": "Always",
+"ui.killswitch.allow_lan": "Allow Local Network",
+"ui.killswitch.explain.title": "Turn on leak protection?",
+"ui.killswitch.explain.body": "While the core is not running, this Mac cannot reach the internet: only mihomo's own connections, the local network (if allowed) and DHCP get out. It uses the macOS firewall (pf) through MihoBar's helper, which may ask for an administrator password.\n\n• On Crash: only when the core or MihoBar ends unexpectedly; stopping or quitting yourself lifts it.\n• Always: whenever the core is not running, also after a restart.\n\nA Wi‑Fi that asks you to sign in on a web page needs Pause first. Apps that ignore the system proxy are blocked unless TUN is on. System services running as root are not blocked.\n\nTo turn it off: set Leak Protection to Off, or run in Terminal: sudo pfctl -a com.apple/250.MihoBarKillSwitch -F all",
+"ui.killswitch.explain.ok": "Turn On",
+"ui.killswitch.blocked": "Leak protection: the internet is blocked while the core is not running.",
+"ui.killswitch.pause": "Pause 5 min",
+"ui.killswitch.paused": "Leak protection paused until %@.",
+"ui.killswitch.resume": "Resume",
+"ui.killswitch.failed": "Leak protection failed: %@"
 }

@@ -257,6 +257,56 @@ pub fn apply(enabled: bool, host: &str, ports: &SystemProxyPorts) -> Result<(), 
     }
 }
 
+// --- The kill switch (helper/src/killswitch.rs) ------------------------------------
+
+/// The installed helper has the kill switch (an older one answers its
+/// requests as unknown).
+fn killswitch_supported() -> bool {
+    call(op::CAPABILITIES, |_| {})
+        .ok()
+        .and_then(|r| r.string(key::CAPABILITIES))
+        .is_some_and(|c| c.lines().any(|l| l == protocol::capability::KILLSWITCH))
+}
+
+/// A helper with the kill switch: the bundled one installed over an older
+/// one (an administrator prompt), only now that it is asked for.
+fn ensure_killswitch_helper() -> Result<(), Error> {
+    ensure_helper_ready(true)?;
+    if killswitch_supported() {
+        return Ok(());
+    }
+    install_bundled_helper()?;
+    ensure_helper_ready(false)?;
+    if killswitch_supported() { Ok(()) } else { Err(Error::OperationFailed("the helper has no kill switch".into())) }
+}
+
+/// Loads the kill switch's rules (again: the interfaces are read now);
+/// `persist`: restored at boot. Returns the interfaces it filters.
+pub fn killswitch_enable(allow_lan: bool, persist: bool) -> Result<String, Error> {
+    ensure_killswitch_helper()?;
+    call(op::KILLSWITCH_ENABLE, |r| {
+        r.set_bool(key::ALLOW_LAN, allow_lan);
+        r.set_bool(key::PERSIST, persist);
+    })
+    .map(|r| r.string(key::INTERFACES).unwrap_or_default())
+}
+
+/// Removes them; nothing to do without a helper that has them.
+pub fn killswitch_disable() -> Result<(), Error> {
+    if !installed_helper_is_current() || !killswitch_supported() {
+        return Ok(());
+    }
+    call(op::KILLSWITCH_DISABLE, |_| {}).map(|_| ())
+}
+
+/// Whether its rules are loaded now.
+pub fn killswitch_active() -> Result<bool, Error> {
+    if !installed_helper_is_current() || !killswitch_supported() {
+        return Ok(false);
+    }
+    call(op::KILLSWITCH_STATUS, |_| {}).map(|r| r.bool(key::ACTIVE))
+}
+
 pub fn is_enabled() -> Result<bool, Error> {
     ensure_helper_ready(false)?;
     Ok(call(op::GET_STATE, |_| {})?.bool(key::ENABLED))

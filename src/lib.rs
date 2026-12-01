@@ -13,6 +13,7 @@ pub mod geometry;
 pub mod i18n;
 pub mod icons;
 pub mod ipc;
+pub mod killswitch;
 pub mod model;
 pub mod override_text;
 pub mod paths;

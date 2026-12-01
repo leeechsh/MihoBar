@@ -22,6 +22,10 @@ fn version_tuple(v: &str) -> Option<(u32, u32, u32)> {
 }
 
 impl Model {
+    pub(crate) fn sp_error_text(&self, e: &sysproxy::Error) -> String {
+        self.sp_error(e)
+    }
+
     fn sp_error(&self, e: &sysproxy::Error) -> String {
         let (key, arg) = e.message_key();
         match arg {

@@ -129,7 +129,7 @@ anywhere.
 | Where | What |
 | ----- | ---- |
 | 🧭 **Node** tab | Traffic and connections at a glance, proxy mode, profile, system proxy, TUN (with its stack), proxy providers, proxy groups with latency tests, sorting and hidden groups |
-| ⚙️ **Setting** tab | Start at login, auto start, menu bar style (icon, speed, or both), language, appearance, log level, auto update, proxy bypass, core settings (allow LAN, IPv6, TCP concurrent), ports, terminal proxy, maintenance (flush caches, update GeoIP / GeoSite) |
+| ⚙️ **Setting** tab | Start at login, auto start, menu bar style (icon, speed, or both), language, appearance, log level, auto update, leak protection, proxy bypass, core settings (allow LAN, IPv6, TCP concurrent), ports, terminal proxy, maintenance (flush caches, update GeoIP / GeoSite) |
 | 🌐 Dashboard: **Connections** | Live connections with chosen columns, sorting, grouping, regex search and hiding, details, pause, close |
 | 📈 Dashboard: **Usage** | Traffic by device, inbound user, host, outbound or process over a time range, with a chart and details |
 | 🪵 Dashboard: **Logs** | MihoBar's and the core's logs together, with history; filter by source, level and type; regex search; download |
@@ -185,6 +185,30 @@ gets a default one. The merge runs in a short-lived helper process
 (`mihobar-runtime`), so a large subscription costs the menu bar app no
 memory.
 
+## 🛡️ Leak protection
+
+Off by default. **Settings → Leak Protection** (a kill switch) blocks the
+internet unless it goes through mihomo:
+
+- **On Crash**: when the core or MihoBar ends unexpectedly
+  (a crash, a forced quit); stopping or quitting yourself lifts it.
+- **Always**: whenever the core is not running, also
+  after a restart.
+- **Allow Local Network** (on by default) keeps the router, printers and
+  AirPlay reachable.
+
+It is a macOS firewall (pf) anchor, `com.apple/250.MihoBarKillSwitch`, loaded
+by MihoBar's helper: on the physical interfaces only root's connections (the
+core runs setuid root), the local network and DHCP get out, while apps reach
+the internet through mihomo's TUN or proxy ports. A Wi‑Fi that asks you to
+sign in on a web page needs **Pause 5 min** in the panel first. System
+services running as root, Tailscale among them, are not blocked, and other
+VPNs (a Tailscale exit node) bypass mihomo. To lift it without MihoBar:
+
+```bash
+sudo pfctl -a com.apple/250.MihoBarKillSwitch -F all
+```
+
 ## 🔄 Updates
 
 - **Settings → Auto Update** ticks **App** and **Core** separately.
@@ -230,7 +254,7 @@ that only answers `dev.mihobar.app`); TUN runs the core setuid root. To
 remove the helper:
 
 ```bash
-sudo launchctl bootout system/dev.mihobar.helper; sudo rm -f /Library/LaunchDaemons/dev.mihobar.helper.plist /Library/PrivilegedHelperTools/dev.mihobar.helper*
+sudo pfctl -a com.apple/250.MihoBarKillSwitch -F all; sudo launchctl bootout system/dev.mihobar.helper; sudo rm -f /Library/LaunchDaemons/dev.mihobar.helper.plist /Library/LaunchDaemons/dev.mihobar.killswitch.plist /Library/PrivilegedHelperTools/dev.mihobar.helper*; sudo rm -rf "/Library/Application Support/MihoBar"
 ```
 
 </details>

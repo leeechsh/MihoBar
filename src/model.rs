@@ -349,6 +349,10 @@ pub struct Model {
     /// The override page shows edits not saved yet (`show_section` keeps
     /// it rather than lose them).
     pub override_unsaved: Signal<bool>,
+    /// The kill switch's rules are loaded (as the helper last said), and a
+    /// pause's end (Unix seconds).
+    pub kill_switch_active: Signal<bool>,
+    pub kill_switch_paused_until: Signal<Option<i64>>,
     /// The menu bar process counts usage (the usage settings' tracking).
     pub usage_tracking: Signal<bool>,
     /// The core's upload and download since it started (bytes).
@@ -530,6 +534,8 @@ impl Model {
             z_settings: signal(if advanced { crate::conns::AdvancedSettings::load(&wd_state.join("advanced.json")) } else { Default::default() }),
             manager_section: signal(ManagerSection::Connections),
             override_unsaved: signal(false),
+            kill_switch_active: signal(false),
+            kill_switch_paused_until: signal(None),
             history: signal(TrafficHistory::default()),
             connections_count: signal(0),
             groups: signal(Vec::new()),
@@ -798,6 +804,7 @@ impl Model {
         model.seed_features_on_launch();
         model.start_remote_auto_update();
         model.start_network_monitoring();
+        model.start_kill_switch();
         model.start_ssid_monitoring();
         model.reload_configs();
         model.restore_selected_config();
@@ -1793,6 +1800,8 @@ impl Model {
         let path = path.display().to_string();
         self.settings.update(|s| s.last_successful_config_path = Some(path));
         self.startup_error.set(None);
+        // The kill switch follows the core (a no-op while it is off).
+        self.apply_kill_switch().await;
         if auto_test_latencies {
             let m = self.clone();
             spawn(async move { m.refresh_all_group_latencies(false).await });
@@ -1808,6 +1817,7 @@ impl Model {
     pub async fn stop_core(&self) {
         self.resume_after_network.set(false);
         self.stop_core_inner().await;
+        self.kill_switch_on_user_stop().await;
     }
 
     async fn stop_core_inner(&self) {
@@ -1893,7 +1903,11 @@ impl Model {
         }
     }
 
-    /// Stops the core and quits.
+    /// The core process runs (whatever the API says).
+    pub(crate) fn services_core_running(&self) -> bool {
+        self.services.core.is_running()
+    }
+
     /// What must not outlive this process however it ends (the engine
     /// stopping: a quit, and an update's restart, which skips the quit
     /// request and so `quit`): the advanced window's process, the usage not
@@ -1906,6 +1920,7 @@ impl Model {
         self.services.core.signal_stop();
     }
 
+    /// Stops the core and quits.
     pub async fn quit(&self) {
         // Leaves a trace of every quit (a menu press, ⌘Q, logout).
         self.log_app("info", format!("MihoBar quitting (pid {})", std::process::id()));
@@ -1917,6 +1932,7 @@ impl Model {
         self.stop_streams();
         let core = self.services.core.clone();
         let _ = blocking(move || core.stop()).await;
+        self.kill_switch_on_user_stop().await;
         nsh_core::element::desktop::quit();
     }
 

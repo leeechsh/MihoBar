@@ -14,6 +14,21 @@ pub enum StatusBarDisplayMode {
     SpeedOnly,
 }
 
+/// The kill switch (`killswitch`): when the internet is blocked unless it
+/// goes through mihomo.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum KillSwitchMode {
+    /// Never (the default): MihoBar leaves pf alone.
+    #[default]
+    Off,
+    /// When the core or MihoBar ends unexpectedly; a stop or quit of the
+    /// user's lifts it.
+    OnUnexpectedExit,
+    /// Whenever the core is not running, from boot on.
+    Always,
+}
+
 /// How the core updates: not at all on its own, a daily check that shows a
 /// newer version (the footer), or that installs it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -181,6 +196,11 @@ pub struct Settings {
     pub core_update_mode: Option<CoreUpdateMode>,
     /// `override.yaml` is laid over every profile (the dashboard's switch).
     pub override_enabled: bool,
+    /// The kill switch, off by default, and whether it lets the LAN through.
+    pub kill_switch: KillSwitchMode,
+    pub kill_switch_allow_lan: bool,
+    /// Its explanation was shown and accepted once.
+    pub kill_switch_explained: bool,
 }
 
 impl Settings {
@@ -218,6 +238,9 @@ impl Default for Settings {
             auto_update_core: true,
             core_update_mode: None,
             override_enabled: true,
+            kill_switch: KillSwitchMode::Off,
+            kill_switch_allow_lan: true,
+            kill_switch_explained: false,
         }
     }
 }

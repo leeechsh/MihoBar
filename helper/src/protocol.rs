@@ -26,6 +26,21 @@ pub mod op {
     pub const IS_CONFIGURED: &str = "is_configured";
     pub const GET_EXCEPTIONS: &str = "get_exceptions";
     pub const SET_EXCEPTIONS: &str = "set_exceptions";
+    /// What this helper can do beyond the version it records (`capabilities`
+    /// newline-separated): the app asks before using a newer request, so an
+    /// older helper need not be replaced for those who never use it.
+    pub const CAPABILITIES: &str = "capabilities";
+    /// The kill switch (`killswitch.rs`): `allow_lan`, `persist`; replies
+    /// the filtered `interfaces`.
+    pub const KILLSWITCH_ENABLE: &str = "killswitch_enable";
+    pub const KILLSWITCH_DISABLE: &str = "killswitch_disable";
+    /// Replies `active` and the anchor's `rules`.
+    pub const KILLSWITCH_STATUS: &str = "killswitch_status";
+}
+
+/// What `capabilities` lists.
+pub mod capability {
+    pub const KILLSWITCH: &str = "killswitch";
 }
 
 pub mod key {
@@ -41,6 +56,12 @@ pub mod key {
     pub const PORT: &str = "port";
     /// Newline-separated, as ClashBar serializes them.
     pub const EXCEPTIONS: &str = "exceptions";
+    pub const CAPABILITIES: &str = "capabilities";
+    pub const ALLOW_LAN: &str = "allow_lan";
+    pub const PERSIST: &str = "persist";
+    pub const ACTIVE: &str = "active";
+    pub const RULES: &str = "rules";
+    pub const INTERFACES: &str = "interfaces";
 }
 
 /// The launchd job (ClashBar's `com.clashbar.helper.plist`).

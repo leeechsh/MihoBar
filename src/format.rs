@@ -306,3 +306,9 @@ mod pretty_tests {
     }
 }
 
+
+/// `HH:MM` of Unix seconds, local time (a pause's end).
+pub fn clock_time(secs: i64) -> String {
+    let full = crate::data::date_time(std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs.max(0) as u64));
+    full.split(' ').nth(1).map(|t| t.chars().take(5).collect()).unwrap_or(full)
+}

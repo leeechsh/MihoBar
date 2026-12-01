@@ -617,5 +617,18 @@
 "z.override.dns.respect_warn": "开启 respect-rules 需要同时设置「代理节点域名解析」（proxy-server-nameserver）。",
 "z.override.dns.policy_hint": "每行一条：域名（+.example.com）、geosite:… 或 rule-set:…，然后是 = 和服务器，多个用逗号分隔，例如 rule-set:cn = 223.5.5.5, https://doh.pub/dns-query",
 "z.override.dns.filter_hint": "blacklist / whitelist：填域名（*.lan、+.local、geosite:…、rule-set:…）。rule：填以 fake-ip 或 real-ip 结尾的规则（DOMAIN-SUFFIX,lan,real-ip、MATCH,fake-ip）。",
-"z.override.dns.yaml_only": "fallback-filter 等其他 DNS 配置，请在 YAML 中编辑。"
+"z.override.dns.yaml_only": "fallback-filter 等其他 DNS 配置，请在 YAML 中编辑。",
+"ui.killswitch.title": "断网保护",
+"ui.killswitch.off": "关闭",
+"ui.killswitch.on_exit": "意外退出时",
+"ui.killswitch.always": "始终",
+"ui.killswitch.allow_lan": "允许访问局域网",
+"ui.killswitch.explain.title": "开启断网保护？",
+"ui.killswitch.explain.body": "内核未运行时，本机无法连接外网：只有 mihomo 自身的连接、局域网（允许时）和 DHCP 可以出去。它通过 MihoBar 的 helper 使用 macOS 防火墙（pf），可能需要输入管理员密码。\n\n• 意外退出时：只在内核或 MihoBar 意外退出时断网；你主动停止或退出时自动解除。\n• 始终：只要内核没在运行就断网，重启电脑后也是。\n\n需要网页登录的 Wi‑Fi 要先「暂停」。不走系统代理的程序在没开 TUN 时会被拦截。以 root 身份运行的系统服务不受限制。\n\n关闭方法：把断网保护设为「关闭」，或在终端执行：sudo pfctl -a com.apple/250.MihoBarKillSwitch -F all",
+"ui.killswitch.explain.ok": "开启",
+"ui.killswitch.blocked": "断网保护：内核未运行，外网已阻断。",
+"ui.killswitch.pause": "暂停 5 分钟",
+"ui.killswitch.paused": "断网保护已暂停，%@ 恢复。",
+"ui.killswitch.resume": "立即恢复",
+"ui.killswitch.failed": "断网保护失败：%@"
 }

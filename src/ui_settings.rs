@@ -257,7 +257,7 @@ pub fn settings_tab(m: Model) -> impl IntoElement {
     view()
         .gap(px(style::SPACE6))
         .child(feedback_banner(m.clone()))
-        .child(basic.child(log_level_row(&m)).child(update_rows(&m)).child(exceptions_section(m.clone())))
+        .child(basic.child(log_level_row(&m)).child(update_rows(&m)).child(kill_switch_row(&m)).child(exceptions_section(m.clone())))
         .child(core_sections(m))
 }
 
@@ -445,6 +445,103 @@ fn update_rows(m: &Model) -> impl IntoElement + use<> {
                 let _ = popup_menu(items);
             }),
         )
+}
+
+/// The kill switch: off (the default), on an unexpected exit, or always;
+/// the LAN let through or not (`killswitch`).
+fn kill_switch_row(m: &Model) -> impl IntoElement + use<> {
+    use crate::settings::KillSwitchMode;
+    let m = m.clone();
+    let label = |m: &Model, mode: KillSwitchMode| {
+        m.tr(match mode {
+            KillSwitchMode::Off => "ui.killswitch.off",
+            KillSwitchMode::OnUnexpectedExit => "ui.killswitch.on_exit",
+            KillSwitchMode::Always => "ui.killswitch.always",
+        })
+    };
+    let (title_m, value_m, menu_m) = (m.clone(), m.clone(), m.clone());
+    view()
+        .flex_row()
+        .items_center()
+        .px(px(style::SPACE6))
+        .min_h(px(34.0))
+        .child(row_label(icons::shield(), move || title_m.tr("ui.killswitch.title")))
+        .child(view().flex_1())
+        .child(
+            widgets::popup_face(move || label(&value_m, value_m.settings.with(|s| s.kill_switch)))
+                .on_press(move || {
+                    let m = menu_m.clone();
+                    let (current, lan) = m.settings.with_untracked(|s| (s.kill_switch, s.kill_switch_allow_lan));
+                    let mut items: Vec<MenuItem> = [KillSwitchMode::Off, KillSwitchMode::OnUnexpectedExit, KillSwitchMode::Always]
+                        .into_iter()
+                        .map(|mode| {
+                            let m2 = m.clone();
+                            MenuItem::new(label(&m, mode)).checked(current == mode).on_select(move || m2.set_kill_switch_mode(mode))
+                        })
+                        .collect();
+                    if current != KillSwitchMode::Off {
+                        let lan_m = m.clone();
+                        items.push(MenuItem::separator());
+                        items.push(MenuItem::new(m.tr("ui.killswitch.allow_lan")).checked(lan).on_select(move || lan_m.set_kill_switch_allow_lan(!lan)));
+                    }
+                    let _ = popup_menu(items);
+                }),
+        )
+}
+
+/// While the kill switch blocks the internet (the core not running) or is
+/// paused: why, and the way out.
+pub(crate) fn kill_switch_banner(m: Model) -> impl IntoElement {
+    let shown = {
+        let m = m.clone();
+        move || m.kill_switch_blocking() || (m.settings.with(|s| s.kill_switch) != crate::settings::KillSwitchMode::Off && m.kill_switch_paused_until.get().is_some())
+    };
+    when(shown, move || {
+        let (text_m, start_m, pause_m, paused_m) = (m.clone(), m.clone(), m.clone(), m.clone());
+        let paused = move || paused_m.kill_switch_paused_until.get().is_some();
+        let p1 = paused.clone();
+        view()
+            .gap(px(style::SPACE4))
+            .px(px(style::SPACE8))
+            .py(px(style::SPACE6))
+            .rounded(px(style::CORNER_RADIUS))
+            .bg(style::warning().opacity(0.14))
+            .child(
+                text(move || match text_m.kill_switch_paused_until.get() {
+                    Some(until) => text_m.tr_args("ui.killswitch.paused", &[&crate::format::clock_time(until)]),
+                    None => text_m.tr("ui.killswitch.blocked"),
+                })
+                .text_size(px(font::CAPTION))
+                .text_color(style::primary_label()),
+            )
+            .child(dynamic(move || {
+                if p1() {
+                    let m = pause_m.clone();
+                    view().flex_row().child(widgets::push_button(
+                        { let m = m.clone(); move || m.tr("ui.killswitch.resume") },
+                        icons::shield,
+                        style::info,
+                        move || m.resume_kill_switch(),
+                    )).into_element()
+                } else {
+                    let (a, b) = (start_m.clone(), pause_m.clone());
+                    view()
+                        .flex_row()
+                        .gap(px(style::SPACE4))
+                        .child(widgets::push_button(
+                            { let a = a.clone(); move || a.tr("app.primary.start") },
+                            icons::shield,
+                            style::positive,
+                            move || {
+                                let m = a.clone();
+                                run_root(async move { m.start_core(crate::model::StartTrigger::Manual).await });
+                            },
+                        ))
+                        .child(widgets::push_button({ let b = b.clone(); move || b.tr("ui.killswitch.pause") }, icons::shield, style::warning, move || b.pause_kill_switch()))
+                        .into_element()
+                }
+            }))
+    })
 }
 
 fn log_level_row(m: &Model) -> impl IntoElement + use<> {

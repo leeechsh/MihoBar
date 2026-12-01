@@ -217,7 +217,7 @@ test("ticks automatic updates for the app and the core apart", async () => {
   await app.press("App");
   await app.chooseMenuItem("App");
   await app.waitFor("Off");
-  await app.press("Off");
+  await app.press("Off >> nth=0");
   await app.chooseMenuItem("Core");
   await app.waitFor("Core");
 });
@@ -372,4 +372,23 @@ test("the Dashboard button keeps unsaved override edits", async () => {
   await app.press("仪表盘");
   await app.waitFor("搜索 | 正则", { timeout: 5000 });
   expect(app.texts()).not.toContain("启用覆写");
+}, 60000);
+
+// The kill switch is off by default; turning it on asks first, and a
+// cancelled question leaves it off (the helper is not called).
+test("the kill switch is off by default and asks before turning on", async () => {
+  const app = await open(".", { platform: "macos", locale: "zh-Hans-CN" });
+  await pin(app);
+  await app.press("设置");
+  await app.waitFor("断网保护");
+  const row = () => app.texts()[app.texts().indexOf("断网保护") + 1];
+  expect(row()).toBe("关闭");
+  app.onDialog((d) => (d.title === "开启断网保护？" ? "取消" : null));
+  // The kill switch's row: the second "关闭" when Auto Update reads so too.
+  await app.press("关闭 >> nth=1").catch(() => app.press("关闭"));
+  await app.chooseMenuItem("意外退出时");
+  await app.waitUntil(() => app.dialogs().some((d) => d.title === "开启断网保护？"), { timeout: 5000 });
+  await app.press("设置");
+  expect(row()).toBe("关闭");
+  expect(app.texts().some((t) => t.includes("外网已阻断"))).toBe(false);
 }, 60000);
