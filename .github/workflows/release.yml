@@ -21,7 +21,7 @@ concurrency:
 
 env:
   # The NSH CLI the app is built with (its crates are pinned in Cargo.toml).
-  NSH_VERSION: v0.7.0
+  NSH_VERSION: v0.8.0
   # A mihomo release to ship (repository variable); empty: the latest.
   MIHOMO_VERSION: ${{ vars.MIHOMO_VERSION }}
 
