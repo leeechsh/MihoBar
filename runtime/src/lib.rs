@@ -41,6 +41,9 @@ const PANEL_KEYS: [&str; 14] = [
     "external-controller-tls",
     "secret",
 ];
+/// `tun.dns-mode` when neither the profile nor the override sets one.
+pub const DEFAULT_TUN_DNS_MODE: &str = "native";
+
 /// Keys of `tun` the panel manages.
 const PANEL_TUN_KEYS: [&str; 2] = ["enable", "stack"];
 
@@ -60,6 +63,7 @@ pub const OVERRIDE_TEMPLATE: &str = "\
 #
 # Mode, ports, allow-lan, ipv6, tcp-concurrent, log-level, tun.enable,
 # tun.stack and the controller are the panel's settings: they are ignored here.
+# tun.dns-mode is native unless set (here, or in the profile).
 #
 # Example:
 #
@@ -317,6 +321,14 @@ fn apply_panel(config: &mut Mapping, panel: &PanelSettings, input: &Input) {
         if let (true, Some(stack)) = (input.tun, &input.tun_stack) {
             tun.insert(Value::String("stack".into()), Value::String(stack.clone()));
         }
+        // The system's own lookups go to mihomo too (mihomo's macOS default,
+        // `disabled`, leaves them to the system's resolvers, which TUN mode
+        // routes around fake-ip). Set with TUN off too: turning it on later
+        // patches only `enable` and `stack`. A profile's or override's own
+        // `dns-mode` stays.
+        if !tun.contains_key("dns-mode") {
+            tun.insert(Value::String("dns-mode".into()), Value::String(DEFAULT_TUN_DNS_MODE.into()));
+        }
     }
 }
 
@@ -515,9 +527,15 @@ rules:
         assert_eq!(port_of(&c, "socks-port"), 7891);
         assert_eq!(get(&c, "tun.enable"), Some(&Value::Bool(true)));
         assert_eq!(get(&c, "tun.stack").and_then(Value::as_str), Some("mixed"));
-        let no_tun = Input { panel: Some(panel), ..input() };
+        assert_eq!(get(&c, "tun.dns-mode").and_then(Value::as_str), Some("native"));
+        let no_tun = Input { panel: Some(panel.clone()), ..input() };
         let c = parsed(&build(PROFILE, None, &no_tun).unwrap());
         assert_eq!(get(&c, "tun.enable"), Some(&Value::Bool(false)));
+        // Kept with TUN off too, for a later switch on.
+        assert_eq!(get(&c, "tun.dns-mode").and_then(Value::as_str), Some("native"));
+        // The override's (or profile's) own dns-mode stays.
+        let c = parsed(&build(PROFILE, Some("tun:\n  dns-mode: disabled\n"), &with_tun).unwrap());
+        assert_eq!(get(&c, "tun.dns-mode").and_then(Value::as_str), Some("disabled"));
         // No kept settings yet: the profile's own.
         let c = parsed(&build(PROFILE, None, &input()).unwrap());
         assert!(c.get("tun").is_none());

@@ -182,7 +182,8 @@ level, the TUN switch and stack, and the controller stay the panel's (an
 override's are ignored). The core runs the result, `runtime/config.yaml`,
 after `mihomo -t` passes it; a subscription or override it does not pass
 leaves the running config as it was. While TUN is on, a result without DNS
-gets a default one. The merge runs in a short-lived helper process
+gets a default one, and `tun.dns-mode` is `native` (the system's own lookups
+go to mihomo too) unless the profile or override sets it. The merge runs in a short-lived helper process
 (`mihobar-runtime`), so a large subscription costs the menu bar app no
 memory.
 
