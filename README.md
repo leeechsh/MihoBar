@@ -264,8 +264,11 @@ parses no YAML itself. Its merge rules are unit-tested in `runtime/`
 
 The system proxy is set by a root helper
 (`/Library/PrivilegedHelperTools/dev.mihobar.helper`, a launchd XPC service
-that only answers `dev.mihobar.app`); TUN runs the core setuid root. To
-remove the helper:
+that only answers `dev.mihobar.app`); TUN runs the core setuid root. It is
+the one background item MihoBar adds (System Settings → General → Login
+Items): launchd starts it at boot and on demand, and it quits after a minute
+idle. To remove the helper (the second plist is the boot job of versions
+before 0.2.17):
 
 ```bash
 sudo pfctl -a com.apple/250.MihoBarKillSwitch -F all; sudo launchctl bootout system/dev.mihobar.helper; sudo rm -f /Library/LaunchDaemons/dev.mihobar.helper.plist /Library/LaunchDaemons/dev.mihobar.killswitch.plist /Library/PrivilegedHelperTools/dev.mihobar.helper*; sudo rm -rf "/Library/Application Support/MihoBar"
