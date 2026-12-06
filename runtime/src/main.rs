@@ -101,6 +101,9 @@ fn run() -> Result<serde_json::Value, String> {
     checked?;
     if !args.check_only {
         std::fs::rename(&tmp, &target).map_err(|e| format!("{}: {e}", target.display()))?;
+        // The groups' order, for the panel (it parses no YAML).
+        let groups = dir.join("groups.json");
+        let _ = std::fs::write(&groups, json!(built.groups).to_string());
     }
     Ok(json!({
         "ok": true,

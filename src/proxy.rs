@@ -27,6 +27,18 @@ fn trimmed_non_empty(s: Option<String>) -> Option<String> {
     s.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty())
 }
 
+/// Where a group goes in the list: by the config's `proxy-groups` order,
+/// then by GLOBAL's members (mihomo's own GLOBAL lists the groups in the
+/// config's order; a profile's GLOBAL may not), then GLOBAL; the rest after,
+/// by name.
+fn group_ranks<'a>(config_order: &'a [String], global_all: &'a [String]) -> impl Fn(&str) -> (usize, usize) + 'a {
+    move |name: &str| {
+        let in_config = config_order.iter().position(|n| n == name).unwrap_or(usize::MAX);
+        let in_global = global_all.iter().position(|n| n == name).unwrap_or(if name == "GLOBAL" { global_all.len() } else { usize::MAX });
+        (in_config, in_global)
+    }
+}
+
 /// The `history` array's delays, the last [`DELAY_HISTORY_LIMIT`].
 fn delay_history<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<i64>, D::Error> {
     let raw = Option::<Vec<Value>>::deserialize(d)?.unwrap_or_default();
@@ -219,20 +231,21 @@ impl Model {
                 self.providers.get_untracked()
             }
         };
-        self.apply_proxies(groups.proxies, &providers);
+        let order = std::fs::read(self.runtime_dir().join("groups.json"))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Vec<String>>(&bytes).ok())
+            .unwrap_or_default();
+        self.apply_proxies(groups.proxies, &providers, &order);
         if self.providers.get_untracked() != providers {
             self.providers.set(providers);
         }
         true
     }
 
-    fn apply_proxies(&self, proxies: HashMap<String, ProxyGroup>, providers: &BTreeMap<String, ProviderDetail>) {
-        // Groups in the order of GLOBAL's members, GLOBAL last, the rest by name.
-        let mut order: HashMap<String, usize> = HashMap::new();
+    /// `config_order`: the runtime config's `proxy-groups` names, in order.
+    fn apply_proxies(&self, proxies: HashMap<String, ProxyGroup>, providers: &BTreeMap<String, ProviderDetail>, config_order: &[String]) {
         let global_all = proxies.get("GLOBAL").map(|g| g.all.clone()).unwrap_or_default();
-        for (i, name) in global_all.iter().chain(std::iter::once(&"GLOBAL".to_owned())).enumerate() {
-            order.entry(name.clone()).or_insert(i);
-        }
+        let rank = group_ranks(config_order, &global_all);
         let mut samples: HashMap<String, Vec<i64>> = HashMap::new();
         let mut types: HashMap<String, String> = HashMap::new();
         for p in proxies.values() {
@@ -267,10 +280,7 @@ impl Model {
                 g
             })
             .collect();
-        groups.sort_by(|a, b| {
-            let (oa, ob) = (order.get(&a.name).copied().unwrap_or(usize::MAX), order.get(&b.name).copied().unwrap_or(usize::MAX));
-            oa.cmp(&ob).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-        });
+        groups.sort_by(|a, b| rank(&a.name).cmp(&rank(&b.name)).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
         if self.groups.get_untracked() != groups {
             self.groups.set(groups);
         }
@@ -501,6 +511,21 @@ mod tests {
         assert_eq!(g.timeout, None);
         let info: SubscriptionInfo = serde_json::from_str(r#"{"Upload":1,"Download":2,"Total":3,"Expire":0}"#).unwrap();
         assert_eq!(info.total, Some(3));
+    }
+
+    #[test]
+    fn ranks_groups() {
+        let strings = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let sorted = |config: &[String], global: &[String]| {
+            let rank = group_ranks(config, global);
+            let mut names = strings(&["b", "GLOBAL", "a", "c", "x"]);
+            names.sort_by(|a, b| rank(a).cmp(&rank(b)).then_with(|| a.cmp(b)));
+            names
+        };
+        // The config's order first, even with a GLOBAL that lists no group.
+        assert_eq!(sorted(&strings(&["c", "a", "b", "GLOBAL"]), &strings(&["node1", "node2"])), ["c", "a", "b", "GLOBAL", "x"]);
+        // Without it, GLOBAL's members, then GLOBAL, then by name.
+        assert_eq!(sorted(&[], &strings(&["c", "b"])), ["c", "b", "GLOBAL", "a", "x"]);
     }
 
     #[test]

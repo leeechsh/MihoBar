@@ -1568,6 +1568,10 @@ impl Model {
     pub(crate) async fn prepare_runtime(&self, profile: &Path, check_only: bool) -> Result<PathBuf, String> {
         let Some(binary) = crate::runtime::binary() else {
             self.log_app("warning", "mihobar-runtime not found: the core runs the profile as it is (no override.yaml)");
+            if !check_only {
+                // Another profile's group order, from an earlier run.
+                let _ = std::fs::remove_file(self.runtime_dir().join("groups.json"));
+            }
             return match self.config_validation_failure(profile).await {
                 Some(details) => Err(details),
                 None => Ok(profile.to_path_buf()),

@@ -125,6 +125,9 @@ pub struct Built {
     pub ignored: Vec<String>,
     /// What MihoBar added because the result lacked it.
     pub fallbacks: Vec<String>,
+    /// The result's `proxy-groups` names, in order: the panel lists the
+    /// groups so (the controller's `/proxies` is unordered).
+    pub groups: Vec<String>,
 }
 
 /// Builds the runtime config from a profile's and an override's text.
@@ -142,8 +145,18 @@ pub fn build(profile: &str, override_text: Option<&str>, input: &Input) -> Resul
         apply_panel(&mut config, panel, input);
     }
     let fallbacks = apply_fallbacks(&mut config, input.tun && input.panel.is_some());
+    let groups = group_names(&config);
     let yaml = serde_yaml_ng::to_string(&Value::Mapping(config)).map_err(|e| e.to_string())?;
-    Ok(Built { yaml, ignored, fallbacks })
+    Ok(Built { yaml, ignored, fallbacks, groups })
+}
+
+/// The `name`s of `proxy-groups`, in order.
+fn group_names(config: &Mapping) -> Vec<String> {
+    config
+        .get("proxy-groups")
+        .and_then(Value::as_sequence)
+        .map(|groups| groups.iter().filter_map(|g| g.get("name").and_then(Value::as_str).map(str::to_owned)).collect())
+        .unwrap_or_default()
 }
 
 /// A YAML document as a mapping, with its aliases and `<<` merge keys
@@ -512,6 +525,14 @@ rules:
         let group = get(&c, "proxy-groups").and_then(Value::as_sequence).and_then(|s| s.first()).and_then(Value::as_mapping).unwrap();
         assert_eq!(group.get("type").and_then(Value::as_str), Some("select"));
         assert_eq!(group.get("name").and_then(Value::as_str), Some("G"));
+    }
+
+    #[test]
+    fn lists_the_groups_in_order() {
+        let profile = "proxy-groups:\n  - {name: B, type: select, proxies: [DIRECT]}\n  - {name: GLOBAL, type: select, proxies: [DIRECT]}\n  - {name: A, type: select, proxies: [DIRECT]}\n";
+        let over = "+proxy-groups:\n  - {name: Z, type: select, proxies: [DIRECT]}\n";
+        assert_eq!(build(profile, Some(over), &input()).unwrap().groups, ["Z", "B", "GLOBAL", "A"]);
+        assert!(build("mixed-port: 7890\n", None, &input()).unwrap().groups.is_empty());
     }
 
     #[test]
