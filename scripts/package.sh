@@ -37,6 +37,8 @@ cat > "$PLIST_DIR/dev.mihobar.helper.plist" <<'PLIST'
     </dict>
     <key>Program</key>
     <string>/Library/PrivilegedHelperTools/dev.mihobar.helper</string>
+    <key>RunAtLoad</key>
+    <true/>
 </dict>
 </plist>
 PLIST

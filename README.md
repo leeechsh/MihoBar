@@ -214,9 +214,10 @@ the internet through mihomo's TUN or proxy ports. A Wi‑Fi that asks you to
 sign in on a web page needs **Pause 5 min** in the panel first. System
 services running as root, Tailscale among them, are not blocked, and other
 VPNs (a Tailscale exit node) bypass mihomo. The helper keeps its state in
-`/Library/Application Support/MihoBar` (root's). Only **Always** installs a
-launch daemon, `dev.mihobar.killswitch`, to load the rules at boot; both go
-once leak protection is off. To lift it without MihoBar:
+`/Library/Application Support/MihoBar` (root's), gone once leak protection
+is off. With **Always**, the helper, which launchd also starts at boot, loads
+the rules again then; it quits after a minute idle and launchd starts it
+again when MihoBar asks. To lift it without MihoBar:
 
 ```bash
 sudo pfctl -a com.apple/250.MihoBarKillSwitch -F all

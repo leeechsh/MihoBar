@@ -43,7 +43,7 @@ fn handle(request: &xpc::Object, reply: &xpc::Object) {
         }
         Some(op::KILLSWITCH_ENABLE) => {
             let settings = killswitch::Settings { allow_lan: request.bool(key::ALLOW_LAN), persist: request.bool(key::PERSIST) };
-            killswitch::enable(settings, protocol::INSTALLED_HELPER_PATH).map(|ifs| reply.set_string(key::INTERFACES, &ifs.join(" ")))
+            killswitch::enable(settings).map(|ifs| reply.set_string(key::INTERFACES, &ifs.join(" ")))
         }
         Some(op::KILLSWITCH_DISABLE) => killswitch::disable(),
         Some(op::KILLSWITCH_STATUS) => killswitch::status().map(|(active, rules)| {
@@ -61,19 +61,72 @@ fn handle(request: &xpc::Object, reply: &xpc::Object) {
     }
 }
 
+/// `handle`, counted busy while it runs (the idle exit waits for it).
+fn handle_counted(request: &xpc::Object, reply: &xpc::Object) {
+    let _busy = idle::Busy::new();
+    handle(request, reply);
+}
+
+/// The helper exits after a while with nothing to do; launchd starts it
+/// again on the next request (its Mach service), which the app retries
+/// once should the exit catch it in flight.
+mod idle {
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+
+    const AFTER: Duration = Duration::from_secs(60);
+
+    /// Requests (and the restore) running, and when the last one ended.
+    static STATE: Mutex<(usize, Option<Instant>)> = Mutex::new((0, None));
+
+    pub struct Busy;
+
+    impl Busy {
+        pub fn new() -> Self {
+            STATE.lock().unwrap_or_else(|e| e.into_inner()).0 += 1;
+            Busy
+        }
+    }
+
+    impl Drop for Busy {
+        fn drop(&mut self) {
+            let mut state = STATE.lock().unwrap_or_else(|e| e.into_inner());
+            state.0 -= 1;
+            state.1 = Some(Instant::now());
+        }
+    }
+
+    pub fn exit_when_idle() {
+        STATE.lock().unwrap_or_else(|e| e.into_inner()).1 = Some(Instant::now());
+        std::thread::spawn(|| {
+            loop {
+                std::thread::sleep(Duration::from_secs(5));
+                let state = STATE.lock().unwrap_or_else(|e| e.into_inner());
+                if state.0 == 0 && state.1.is_some_and(|t| t.elapsed() >= AFTER) {
+                    // Exits holding the lock: no request starts meanwhile.
+                    std::process::exit(0);
+                }
+            }
+        });
+    }
+}
+
 fn main() {
     let mut args = std::env::args().skip(1);
     match args.next().as_deref() {
         Some("--version") => println!("{}", protocol::HELPER_VERSION),
         Some("--print-plist") => print!("{}", protocol::launchd_plist()),
-        // The kill switch's boot daemon (only while "always" is chosen).
-        Some("--restore-killswitch") => {
-            if let Err(e) = killswitch::restore(protocol::INSTALLED_HELPER_PATH) {
-                eprintln!("mihobar kill switch: {e}");
-                std::process::exit(1);
-            }
+        _ => {
+            // At boot (`RunAtLoad`) and on each start after an idle exit.
+            std::thread::spawn(|| {
+                let _busy = idle::Busy::new();
+                if let Err(e) = killswitch::restore() {
+                    eprintln!("mihobar kill switch: {e}");
+                }
+            });
+            idle::exit_when_idle();
+            xpc::listen_mach_service(protocol::MACH_SERVICE_NAME, protocol::ALLOWED_CLIENT_REQUIREMENT, handle_counted)
         }
-        _ => xpc::listen_mach_service(protocol::MACH_SERVICE_NAME, protocol::ALLOWED_CLIENT_REQUIREMENT, handle),
     }
 }
 

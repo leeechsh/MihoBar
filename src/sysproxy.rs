@@ -151,6 +151,8 @@ pub fn install_command(source_binary: &str, source_plist: &str) -> String {
 /bin/mkdir -p /Library/PrivilegedHelperTools /Library/LaunchDaemons
 /bin/rm -f {version_file}
 /bin/launchctl bootout system/{label} >/dev/null 2>&1 || true
+/bin/launchctl bootout system/dev.mihobar.killswitch >/dev/null 2>&1 || true
+/bin/rm -f /Library/LaunchDaemons/dev.mihobar.killswitch.plist
 /bin/rm -f {dest_binary}
 /bin/cp -X {binary} {dest_binary}
 /usr/sbin/chown root:wheel {dest_binary}
@@ -197,7 +199,9 @@ fn call(op_name: &str, fill: impl FnOnce(&xpc::Object)) -> Result<xpc::Object, E
     let request = xpc::Object::dictionary();
     request.set_string(key::OP, op_name);
     fill(&request);
-    let reply = client().send(&request).map_err(Error::ConnectionFailed)?;
+    // The helper exits when idle: a request its exit caught is sent again
+    // (launchd starts it anew). Requests are idempotent.
+    let reply = client().send(&request).or_else(|_| client().send(&request)).map_err(Error::ConnectionFailed)?;
     if reply.bool(key::OK) {
         Ok(reply)
     } else {

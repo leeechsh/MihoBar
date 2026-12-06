@@ -11,9 +11,9 @@
 //! for whoever else enabled it. The rules come from settings (the LAN
 //! allowed or not), never from text the app sends.
 //!
-//! "Always" survives a reboot: a launch daemon, installed only while it is
-//! chosen, runs `dev.mihobar.helper --restore-killswitch` at boot, which
-//! loads the anchor again from the state kept in a root-owned file.
+//! "Always" survives a reboot: the helper's launch daemon runs it at boot
+//! (`RunAtLoad`), and each start loads the anchor again from the state kept
+//! in a root-owned file when it is not loaded (`restore`).
 
 use std::io::Write;
 use std::path::Path;
@@ -23,8 +23,7 @@ pub const ANCHOR: &str = "com.apple/250.MihoBarKillSwitch";
 const PFCTL: &str = "/sbin/pfctl";
 const STATE_DIR: &str = "/Library/Application Support/MihoBar";
 const STATE_PATH: &str = "/Library/Application Support/MihoBar/killswitch.state";
-pub const BOOT_LABEL: &str = "dev.mihobar.killswitch";
-pub const BOOT_PLIST_PATH: &str = "/Library/LaunchDaemons/dev.mihobar.killswitch.plist";
+const LOCK_PATH: &str = "/Library/Application Support/MihoBar/killswitch.lock";
 
 pub type Result<T> = std::result::Result<T, String>;
 
@@ -33,7 +32,7 @@ pub type Result<T> = std::result::Result<T, String>;
 pub struct Settings {
     /// The LAN (private, link-local, multicast addresses) stays reachable.
     pub allow_lan: bool,
-    /// Kept across reboots ("always"): the boot daemon restores it.
+    /// Kept across reboots ("always"): the helper restores it at boot.
     pub persist: bool,
 }
 
@@ -148,32 +147,28 @@ fn interfaces_now() -> Result<Vec<String>> {
     Ok(physical_interfaces(&String::from_utf8_lossy(&output.stdout)))
 }
 
-/// The boot daemon's job (as launchd reads it).
-pub fn boot_plist(helper: &str) -> String {
-    format!(
-        r#"<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-    <key>Label</key>
-    <string>{BOOT_LABEL}</string>
-    <key>ProgramArguments</key>
-    <array>
-        <string>{helper}</string>
-        <string>--restore-killswitch</string>
-    </array>
-    <key>RunAtLoad</key>
-    <true/>
-</dict>
-</plist>
-"#
-    )
+/// Held while the anchor changes: the helper (one thread per request) and
+/// the boot daemon (its own process) would otherwise load it at once, and pf
+/// refuses the second transaction ("DIOCXCOMMIT: Resource busy"). Released
+/// when dropped.
+fn lock() -> Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    std::fs::create_dir_all(STATE_DIR).map_err(|e| format!("{STATE_DIR}: {e}"))?;
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .mode(0o600)
+        .open(LOCK_PATH)
+        .map_err(|e| format!("{LOCK_PATH}: {e}"))?;
+    file.lock().map_err(|e| format!("{LOCK_PATH}: {e}"))?;
+    Ok(file)
 }
 
 /// Loads the anchor for `settings` (again: the interfaces are read now),
-/// enables pf if this switch has not, and keeps the state. Installs or
-/// removes the boot daemon as `settings.persist` asks.
-pub fn enable(settings: Settings, helper_path: &str) -> Result<Vec<String>> {
+/// enables pf if this switch has not, and keeps the state.
+pub fn enable(settings: Settings) -> Result<Vec<String>> {
+    let _lock = lock()?;
     let interfaces = interfaces_now()?;
     pfctl(&["-a", ANCHOR, "-f", "-"], Some(&rules(&interfaces, &settings)))?;
     let mut token = read_state().and_then(|s| s.token);
@@ -182,24 +177,19 @@ pub fn enable(settings: Settings, helper_path: &str) -> Result<Vec<String>> {
     }
     std::fs::create_dir_all(STATE_DIR).map_err(|e| format!("{STATE_DIR}: {e}"))?;
     write_root_file(STATE_PATH, &State { settings, token }.render())?;
-    if settings.persist {
-        write_root_file(BOOT_PLIST_PATH, &boot_plist(helper_path))?;
-    } else {
-        let _ = std::fs::remove_file(BOOT_PLIST_PATH);
-    }
     Ok(interfaces)
 }
 
 /// Removes the anchor's rules, releases this switch's pf token, and forgets
-/// the state and the boot daemon.
+/// the state.
 pub fn disable() -> Result<()> {
+    let _lock = lock()?;
     pfctl(&["-a", ANCHOR, "-F", "all"], None)?;
     if let Some(token) = read_state().and_then(|s| s.token) {
         // A token gone already (a reboot) is no failure.
         let _ = pfctl(&["-X", &token], None);
     }
     let _ = std::fs::remove_file(STATE_PATH);
-    let _ = std::fs::remove_file(BOOT_PLIST_PATH);
     Ok(())
 }
 
@@ -210,16 +200,26 @@ pub fn status() -> Result<(bool, String)> {
     Ok((active, rules))
 }
 
-/// At boot (the launch daemon): loads the kept state's anchor once macOS
-/// has loaded its main ruleset, which, loaded after it, could replace
-/// Apple's anchors; checks again a little later.
-pub fn restore(helper_path: &str) -> Result<()> {
+/// At each start of the helper (at boot, and after an idle exit): with
+/// "always" kept and the anchor not loaded, loads it again once macOS has
+/// loaded its main ruleset, which, loaded after it, could replace Apple's
+/// anchors; checks again a little later. Loaded rules mean this boot loaded
+/// them, its pf token kept; rules gone (a reboot) mean the token is gone too.
+pub fn restore() -> Result<()> {
     let Some(state) = read_state() else { return Ok(()) };
-    // The token was the previous boot's: pf starts disabled.
-    write_root_file(STATE_PATH, &State { settings: state.settings, token: None }.render())?;
+    if !state.settings.persist || status()?.0 {
+        return Ok(());
+    }
+    {
+        let _lock = lock()?;
+        if status()?.0 {
+            return Ok(());
+        }
+        write_root_file(STATE_PATH, &State { settings: state.settings, token: None }.render())?;
+    }
     for _ in 0..6 {
         std::thread::sleep(std::time::Duration::from_secs(5));
-        enable(state.settings, helper_path)?;
+        enable(state.settings)?;
         std::thread::sleep(std::time::Duration::from_secs(5));
         if status()?.0 {
             return Ok(());
@@ -263,13 +263,5 @@ mod tests {
         let state = State { settings: Settings { allow_lan: true, persist: true }, token: Some("42".into()) };
         assert_eq!(State::parse(&state.render()), state);
         assert_eq!(State::parse("allow_lan=0\npersist=0\ntoken=\n"), State::default());
-    }
-
-    #[test]
-    fn the_boot_job_runs_the_helper() {
-        let plist = boot_plist("/Library/PrivilegedHelperTools/dev.mihobar.helper");
-        assert!(plist.contains("<string>dev.mihobar.killswitch</string>"));
-        assert!(plist.contains("<string>--restore-killswitch</string>"));
-        assert!(plist.contains("<key>RunAtLoad</key>"));
     }
 }
