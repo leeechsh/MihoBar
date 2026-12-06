@@ -369,7 +369,7 @@ mod tests {
         assert_eq!(apple_script_escaped(r#"a"b\c"#), r#"a\"b\\c"#);
         let script = install_command("/Applications/MihoBar.app/x", "/Applications/MihoBar.app/y");
         assert!(script.contains("/bin/launchctl bootstrap system '/Library/LaunchDaemons/dev.mihobar.helper.plist'"));
-        assert!(script.ends_with("echo 1 > '/Library/PrivilegedHelperTools/dev.mihobar.helper.version'"));
+        assert!(script.ends_with(&format!("echo {} > '/Library/PrivilegedHelperTools/dev.mihobar.helper.version'", protocol::HELPER_VERSION)));
     }
 
     #[test]

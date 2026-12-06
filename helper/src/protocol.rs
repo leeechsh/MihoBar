@@ -11,7 +11,7 @@ pub const HELPER_BUNDLE_PLIST: &str = "Contents/Library/LaunchDaemons/dev.mihoba
 pub const INSTALLED_HELPER_PATH: &str = "/Library/PrivilegedHelperTools/dev.mihobar.helper";
 pub const INSTALLED_PLIST_PATH: &str = "/Library/LaunchDaemons/dev.mihobar.helper.plist";
 pub const INSTALLED_VERSION_PATH: &str = "/Library/PrivilegedHelperTools/dev.mihobar.helper.version";
-pub const HELPER_VERSION: u32 = 1;
+pub const HELPER_VERSION: u32 = 2;
 /// Only the app may talk to the helper (checked by XPC on each connection).
 pub const ALLOWED_CLIENT_REQUIREMENT: &str = "identifier \"dev.mihobar.app\"";
 /// The app only talks to the helper.

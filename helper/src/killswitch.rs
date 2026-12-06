@@ -65,6 +65,12 @@ pub fn rules(interfaces: &[String], settings: &Settings) -> String {
     if settings.allow_lan {
         out.push_str("pass out quick on $phys inet to { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 224.0.0.0/4, 255.255.255.255 }\n");
         out.push_str("pass out quick on $phys inet6 to { fe80::/10, ff00::/8 }\n");
+        // Connections from the LAN (remote desktops, file sharing): a pass
+        // rule matches only a connection's first packet (`flags S/SA`), so
+        // the reply to one let in by no rule would be dropped below; kept
+        // state lets it out.
+        out.push_str("pass in quick on $phys inet from { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16 }\n");
+        out.push_str("pass in quick on $phys inet6 from fe80::/10\n");
     }
     out.push_str("pass out quick on $phys proto { tcp udp } user root\n");
     out.push_str("block drop out quick on $phys all\n");
@@ -239,10 +245,12 @@ mod tests {
         let with_lan = rules(&ifs, &Settings { allow_lan: true, persist: false });
         assert!(with_lan.contains("phys = \"{ en0 en1 }\""));
         assert!(with_lan.contains("192.168.0.0/16"));
+        assert!(with_lan.contains("pass in quick on $phys inet from { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16 }"));
         assert!(with_lan.contains("user root"));
         assert!(with_lan.trim_end().ends_with("block drop out quick on $phys all"));
         let without = rules(&ifs, &Settings { allow_lan: false, persist: true });
         assert!(!without.contains("192.168.0.0/16"));
+        assert!(!without.contains("pass in"));
         assert!(without.contains("port 67"));
         // No interface: nothing to block.
         assert!(!rules(&[], &Settings::default()).contains("block"));
