@@ -305,7 +305,7 @@ carries the release notes (Markdown; keep `#` headings with
 `--cleanup=verbatim`):
 
 ```bash
-git tag -a v0.2.16 --cleanup=verbatim -F notes.md && git push origin v0.2.16
+git tag -a v0.2.17 --cleanup=verbatim -F notes.md && git push origin v0.2.17
 ```
 
 Running the workflow by hand replaces the `alpha` pre-release instead.
