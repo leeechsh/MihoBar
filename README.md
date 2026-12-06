@@ -109,8 +109,9 @@ anywhere.
 > - Let only one mihomo / Clash client control the system proxy at a time.
 > - The first time you turn on **System Proxy** or **TUN Mode**, macOS asks
 >   for an administrator password: MihoBar installs its helper, or gives the
->   core the permission TUN needs. Turning on **Leak Protection** may ask
->   once more, to update a helper installed by an older version.
+>   core the permission TUN needs. Turning on **Leak Protection**, or the
+>   first launch after an update that changes the helper, may ask once more
+>   to update the helper.
 > - After an in-app update, macOS may ask again for permissions such as
 >   location (used only by Wi-Fi profile switching), because the app is
 >   signed ad hoc.
@@ -129,7 +130,7 @@ anywhere.
 
 | Where | What |
 | ----- | ---- |
-| 🧭 **Node** tab | Traffic and connections at a glance, proxy mode, profile, system proxy, TUN (with its stack), proxy providers, proxy groups with latency tests, sorting and hidden groups |
+| 🧭 **Node** tab | Traffic and connections at a glance, proxy mode, profile, system proxy, TUN (with its stack), proxy providers, proxy groups (in the profile's `proxy-groups` order) with latency tests, sorting and hidden groups |
 | ⚙️ **Setting** tab | Start at login, auto start, menu bar style (icon, speed, or both), language, appearance, log level, auto update, leak protection, proxy bypass, core settings (allow LAN, IPv6, TCP concurrent), ports, terminal proxy, maintenance (flush caches, update GeoIP / GeoSite) |
 | 🌐 Dashboard: **Connections** | Live connections with chosen columns, sorting, grouping, regex search and hiding, details, pause, close |
 | 📈 Dashboard: **Usage** | Traffic by device, inbound user, host, outbound or process over a time range, with a chart and details |
@@ -185,7 +186,9 @@ leaves the running config as it was. While TUN is on, a result without DNS
 gets a default one, and `tun.dns-mode` is `native` (the system's own lookups
 go to mihomo too) unless the profile or override sets it. The merge runs in a short-lived helper process
 (`mihobar-runtime`), so a large subscription costs the menu bar app no
-memory.
+memory. It also notes the result's `proxy-groups` order
+(`runtime/groups.json`), which the panel lists the groups in, whatever the
+profile's own `GLOBAL` group holds.
 
 ## 🛡️ Leak protection
 
@@ -197,14 +200,16 @@ internet unless it goes through mihomo:
 - **Always**: whenever the core is not running, also
   after a restart.
 - **Allow Local Network** (on by default) keeps the router, printers and
-  AirPlay reachable.
+  AirPlay reachable, and lets devices on the local network connect to this
+  Mac (remote desktop, file sharing).
 
 While the internet is blocked, the panel says so, with **Start Core** and
 **Pause 5 min**.
 
 It is a macOS firewall (pf) anchor, `com.apple/250.MihoBarKillSwitch`, loaded
 by MihoBar's helper: on the physical interfaces only root's connections (the
-core runs setuid root), the local network and DHCP get out, while apps reach
+core runs setuid root), the local network and DHCP get out, connections
+from the local network get in, while apps reach
 the internet through mihomo's TUN or proxy ports. A Wi‑Fi that asks you to
 sign in on a web page needs **Pause 5 min** in the panel first. System
 services running as root, Tailscale among them, are not blocked, and other
@@ -299,7 +304,7 @@ carries the release notes (Markdown; keep `#` headings with
 `--cleanup=verbatim`):
 
 ```bash
-git tag -a v0.2.12 --cleanup=verbatim -F notes.md && git push origin v0.2.12
+git tag -a v0.2.16 --cleanup=verbatim -F notes.md && git push origin v0.2.16
 ```
 
 Running the workflow by hand replaces the `alpha` pre-release instead.
